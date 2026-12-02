@@ -1,0 +1,31 @@
+# build output / packaged app
+dist/
+build/
+.venv/
+__pycache__/
+*.pyc
+
+# analysis jobs and caches
+jobs/
+*.pkl
+*.npz
+*.mp4
+
+# test models and customer data (never commit)
+*.step
+*.stp
+*.STEP
+*.STP
+evidence_example_turnover.txt
+hypotheses.json
+flip_sim.png
+summary.png
+overrides.json
+bench/out/
+
+# one-off scripts tied to a private customer model (hard-coded paths)
+anim_line.py
+keyframe_sim.py
+reuse_sim.py
+roller_hypotheses.py
+static_interference.py

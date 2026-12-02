@@ -1,0 +1,1593 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<title>運動評估預覽</title>
+<style>
+  :root { --bg:#f4f5f7; --panel:#ffffff; --ink:#1d2330; --mute:#6b7280; --line:#e3e6eb; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--ink);
+    font-family: -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
+  #app { position:fixed; inset:0; display:flex; }
+  #stage { position:relative; flex:1; overflow:hidden; }
+  #gl { width:100%; height:100%; display:block; touch-action:none; }
+  #markers { position:absolute; inset:0; pointer-events:none; }
+  .mk { position:absolute; width:16px; height:16px; margin:-8px 0 0 -8px; border-radius:50%;
+    border:2px solid #fff; box-shadow:0 0 0 1px rgba(0,0,0,.25), 0 1px 4px rgba(0,0,0,.35);
+    pointer-events:auto; cursor:pointer; transition:transform .1s; }
+  .mk:hover { transform:scale(1.35); }
+  /* nothing drives it (no motor / cylinder found): moved by hand or by the workpiece -> a ring with a hand */
+  .mk.passive { width:20px; height:20px; margin:-10px 0 0 -10px; background:#fff !important; border-width:3px; border-style:solid;
+    font-size:11px; line-height:14px; text-align:center; }
+  .mk.dim { opacity:.18; pointer-events:none; }
+  #top { position:absolute; left:12px; top:12px; right:12px; display:flex; gap:8px; flex-wrap:wrap; align-items:center; pointer-events:none; }
+  #top > * { pointer-events:auto; }
+  .card { background:var(--panel); border-radius:12px; box-shadow:0 2px 10px rgba(0,0,0,.08); }
+  #title { padding:8px 14px; font-weight:600; }
+  .chip { border:1px solid var(--line); background:#fff; border-radius:999px; padding:6px 12px; font-size:13px; cursor:pointer;
+    display:flex; align-items:center; gap:6px; user-select:none; }
+  .chip .dot { width:10px; height:10px; border-radius:50%; }
+  .chip.off { opacity:.4; }
+  #gl.can-grab { cursor:grab; } #gl.grabbing { cursor:grabbing; }
+  #side { width:340px; max-width:42vw; background:var(--panel); border-left:1px solid var(--line); display:flex; flex-direction:column; }
+  #side h3 { margin:14px 16px 6px; font-size:15px; }
+  #summary { margin:0 16px 8px; font-size:13px; color:var(--mute); }
+  #list { overflow:auto; flex:1; padding:0 8px 12px; }
+  .row { display:flex; gap:10px; padding:9px 8px; border-radius:8px; cursor:pointer; align-items:flex-start; }
+  .row:hover { background:#f1f3f6; }
+  .row .dot { width:12px; height:12px; border-radius:50%; margin-top:4px; flex:none; }
+  .row .t { font-size:13px; line-height:1.35; }
+  .row .s { font-size:12px; color:var(--mute); }
+  #modal { position:fixed; inset:0; background:rgba(15,18,25,.55); display:none; align-items:center; justify-content:center; z-index:10; }
+  #modal.on { display:flex; }
+  #mbox { width:min(980px, 96vw); height:min(720px, 92vh); display:flex; flex-direction:column; overflow:hidden; }
+  #mhead { display:flex; align-items:center; gap:10px; padding:12px 16px; border-bottom:1px solid var(--line); }
+  #mhead .badge { color:#fff; border-radius:6px; padding:3px 8px; font-size:12px; font-weight:600; }
+  #mtitle { font-weight:600; flex:1; font-size:15px; }
+  #close { border:none; background:#eef0f3; border-radius:8px; padding:6px 12px; cursor:pointer; font-size:14px; }
+  #mbody { flex:1; display:flex; min-height:0; }
+  #gl2 { flex:1; min-width:0; touch-action:none; background:#eef1f5; }
+  #minfo { width:260px; padding:14px 16px; font-size:13px; line-height:1.6; overflow:auto; border-left:1px solid var(--line); }
+  #minfo b { display:block; color:var(--mute); font-weight:500; font-size:12px; margin-top:8px; }
+  #mctl { display:flex; align-items:center; gap:12px; padding:10px 16px; border-top:1px solid var(--line); }
+  #play { border:none; background:#1d2330; color:#fff; border-radius:8px; padding:7px 14px; cursor:pointer; min-width:64px; }
+  #scrub { flex:1; }
+  #val { font-variant-numeric:tabular-nums; min-width:120px; text-align:right; font-size:13px; }
+  #loading { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:15px; color:var(--mute); }
+  @media (max-width: 760px) {
+    #app { flex-direction:column; }
+    #side { width:100%; max-width:none; height:38vh; border-left:none; border-top:1px solid var(--line); }
+    #mbody { flex-direction:column; }
+    #minfo { width:100%; height:34%; border-left:none; border-top:1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="stage">
+    <canvas id="gl"></canvas>
+    <div id="markers"></div>
+    <div id="top"><div id="title" class="card">運動評估</div><div id="chips" style="display:flex;gap:6px;flex-wrap:wrap"></div><button id="lineplay" class="card" style="border:0;cursor:pointer;font:inherit;font-weight:600;padding:8px 14px;background:#2563eb;color:#fff">▶ 整條產線運動</button><button id="simplay" class="card" style="border:0;cursor:pointer;font:inherit;font-weight:600;padding:8px 14px;background:#059669;color:#fff">▶ 模擬產線運作</button><button id="pickbtn" class="card" style="border:0;cursor:pointer;font:inherit;font-weight:600;padding:8px 14px;background:#7c3aed;color:#fff">🎯 指定重新辨識</button><label id="explwrap" class="card" title="把零件往外拉開，看得到裡面" style="display:flex;align-items:center;gap:6px;font-size:13px;padding:6px 10px;white-space:nowrap">分解<input id="expl" type="range" min="0" max="100" value="0" style="width:90px"></label><button id="mktoggle" class="chip card" title="顯示／隱藏圓點標記（不用標記也能直接拖曳零件）">● 標記</button><label id="linespdwrap" class="card" style="display:none;align-items:center;gap:6px;font-size:13px;padding:6px 10px;white-space:nowrap">速度<input id="linespd" type="range" min="-20" max="20" value="0" style="width:110px"><span id="linespdval" style="min-width:36px">×1.0</span></label></div>
+    <div id="loading">載入模型中…</div>
+    <canvas id="gizmo" title="拖曳旋轉模型；點 X／Y／Z 從那個方向看" style="position:absolute;right:12px;top:64px;width:104px;height:104px;z-index:6;cursor:grab"></canvas>
+    <div id="tip" style="display:none;position:absolute;z-index:8;pointer-events:none;max-width:320px;background:rgba(29,35,48,.92);color:#fff;border-radius:8px;padding:6px 9px;font-size:12.5px;line-height:1.45"></div>
+    <div id="hintcard" class="card" style="position:absolute;left:12px;bottom:12px;padding:8px 12px;font-size:12.5px;color:#4b5563;z-index:4;max-width:calc(100% - 24px)">
+      <b style="color:#1d2330">操作</b>　滑到零件上：看名稱和狀態 · <b style="color:#c2410c">直接拖曳橘色亮起的零件</b>：沿它的運動方向移動，放開後留在原處 · 拖曳空白處：旋轉 · 右鍵／Shift：平移 · 滾輪：縮放</div>
+    <div id="livepanel" class="card" style="display:none;position:absolute;left:12px;bottom:12px;width:min(400px,calc(100% - 24px));padding:10px 12px;font-size:13px;z-index:6">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
+        <span id="livebadge" class="badge"></span><div id="livetitle" style="flex:1;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>
+        <button id="livexray" title="其他零件變透明，看得到被擋住的干涉">透視：開</button><button id="livereset" title="放回 CAD 畫的位置">放回原位</button><button id="livemore">詳細</button><button id="liveclose">關閉</button></div>
+      <div id="livehint" style="display:none;font-size:12.5px;color:#7c2d12;background:#ffedd5;border-radius:6px;padding:4px 8px;margin:0 0 6px"></div>
+      <div id="livehit" style="display:none;font-size:12.5px;color:#991b1b;background:#fee2e2;border-radius:6px;padding:4px 8px;margin:0 0 6px"></div>
+      <div style="display:flex;align-items:center;gap:8px"><button id="liveplay">播放</button>
+        <input id="livescrub" type="range" min="0" max="1000" value="0" style="flex:1"><span id="liveval" style="min-width:70px;text-align:right"></span></div>
+    </div>
+    <div id="pickpanel" class="card" style="display:none;position:absolute;right:12px;bottom:12px;width:360px;max-height:70%;overflow:auto;padding:12px 14px;font-size:13px;z-index:5">
+      <div style="font-weight:700;font-size:14px;margin-bottom:4px">指定重新辨識</div>
+      <div style="color:#556;margin-bottom:8px">在 3D 畫面點選判斷錯的零件（可點多個，再點一次取消），選擇它實際上是怎樣，再按「重新辨識」。只有這一區會重算，其他沿用。</div>
+      <div id="picknotes" style="display:none;background:#fef3c7;border-radius:8px;padding:6px 8px;margin-bottom:8px;color:#92400e"></div>
+      <div id="picklist" style="border:1px solid #e3e7ee;border-radius:8px;padding:4px 6px;max-height:180px;overflow:auto"></div>
+      <div style="margin:10px 0 4px;font-weight:600">這些零件實際上：</div>
+      <label style="display:block;padding:2px 0"><input type="radio" name="pickmode" value="free" checked> 會動（目前被當成固定）</label>
+      <label style="display:block;padding:2px 0"><input type="radio" name="pickmode" value="fix"> 不會動（固定在旁邊的機架上）</label>
+      <label style="display:block;padding:2px 0"><input type="radio" name="pickmode" value="same"> 是同一個整體（一起動，不分開）</label>
+      <label style="display:block;padding:2px 0"><input type="radio" name="pickmode" value="wp"> 是工件（被輸送、被夾的物品）</label>
+      <label style="display:block;padding:2px 0"><input type="radio" name="pickmode" value="notwp"> 不是工件</label>
+      <label style="display:block;padding:2px 0"><input type="radio" name="pickmode" value="ignore"> 不算障礙物（例如實機沒有的擋塊，碰到也不停）</label>
+      <label style="display:block;padding:2px 0"><input type="radio" name="pickmode" value="reset"> 取消我之前對它們的指定</label>
+      <div id="pickmsg" style="color:#b91c1c;margin-top:6px"></div>
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px">
+        <button id="pickclear">清除選取</button><button id="pickexit">結束</button>
+        <button id="pickgo" style="background:#7c3aed;color:#fff;border:0;border-radius:8px;padding:6px 12px;font-weight:600;cursor:pointer">重新辨識</button></div>
+    </div>
+  </div>
+  <div id="side">
+    <h3>可動部件</h3>
+    <div id="summary"></div>
+    <div id="list"></div>
+    <details id="fix" style="padding:10px 12px;border-top:1px solid #e3e7ee;font-size:13px">
+      <summary style="cursor:pointer;font-weight:600">修正判讀（判斷錯誤時）</summary>
+      <div style="color:#667;margin:6px 0">只靠一根螺絲連接的零件，圖面上分不出是鎖死還是當轉軸，預設當成鎖死。會轉的請勾選：</div>
+      <input id="fixq" placeholder="搜尋零件名稱…" style="width:100%;box-sizing:border-box;margin-bottom:6px">
+      <div id="fixc" style="max-height:220px;overflow:auto;border:1px solid #e3e7ee;border-radius:8px;padding:4px 6px"></div>
+      <div style="margin:10px 0 4px">工件（零件名稱，逗號分隔；自動判定的已填入）：</div>
+      <input id="fixw" style="width:100%;box-sizing:border-box">
+      <div id="fixmsg" style="color:#b91c1c;margin-top:6px"></div>
+      <button id="fixgo" style="margin-top:8px;background:#2563eb;color:#fff;border:0;border-radius:8px;padding:6px 12px;font-weight:600;cursor:pointer">套用並重新分析</button>
+    </details>
+  </div>
+</div>
+<div id="simdlg" class="card" style="display:none;position:fixed;left:50%;top:90px;transform:translateX(-50%);z-index:40;padding:16px 18px;width:min(92vw,360px);font-size:14px">
+  <div style="font-weight:700;margin-bottom:8px">模擬產線運作：放入工件</div>
+  <div style="color:#667;font-size:12.5px;margin-bottom:10px">工件會放在輸送線起點，沿滾筒前進。只有工件所在位置的滾筒和工站會動。</div>
+  <div style="display:grid;grid-template-columns:auto 1fr;gap:8px 10px;align-items:center">
+    <span>類型</span><select id="wpType"><option value="pallet">棧板</option><option value="drum">桶</option><option value="box">箱</option></select>
+    <span id="wpAl">長 (mm)</span><input id="wpA" type="number" value="1200">
+    <span id="wpBl">寬 (mm)</span><input id="wpB" type="number" value="1000">
+    <span>高 (mm)</span><input id="wpH" type="number" value="150">
+    <span>速度 (mm/s)</span><input id="wpV" type="number" value="300">
+    <span>方向</span><label><input id="wpRev" type="checkbox"> 從另一端進入</label>
+  </div>
+  <div id="simmsg" style="color:#b91c1c;font-size:12.5px;margin-top:8px"></div>
+  <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button id="simcancel">取消</button><button id="simgo" style="background:#059669;color:#fff;border:0;border-radius:8px;padding:6px 14px;font-weight:600">開始</button></div>
+</div>
+<div id="simstat" class="card" style="display:none;position:fixed;left:12px;bottom:56px;z-index:30;padding:8px 12px;font-size:13px"></div>
+<div id="modal"><div id="mbox" class="card">
+  <div id="mhead"><span id="mbadge" class="badge"></span><div id="mtitle"></div><button id="delmk" title="判斷錯誤時：把這個部件當成固定，不再顯示" style="margin-right:6px">刪除此部件</button><button id="close">關閉</button></div>
+  <div id="mbody"><canvas id="gl2"></canvas><div id="minfo"></div></div>
+  <div id="mctl"><button id="play">暫停</button><input id="scrub" type="range" min="0" max="1000" value="0"><div id="val"></div>
+    <label style="display:flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap;margin-left:8px"><span id="spdlab">速度</span><input id="spd" type="range" min="-20" max="20" value="0" style="width:110px;flex:none"><span id="spdval" style="min-width:64px">×1.0</span></label></div>
+</div></div>
+<script>
+"use strict";
+// ---------------------------------------------------------------- tiny matrix helpers (column-major 4x4)
+const M4 = {
+  mul(a, b) { const o = new Float32Array(16);
+    for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) {
+      let s = 0; for (let k = 0; k < 4; k++) s += a[k*4+r] * b[c*4+k]; o[c*4+r] = s; } return o; },
+  persp(fov, asp, n, f) { const t = 1/Math.tan(fov/2), o = new Float32Array(16);
+    o[0]=t/asp; o[5]=t; o[10]=(f+n)/(n-f); o[11]=-1; o[14]=2*f*n/(n-f); return o; },
+  look(e, c, u) { const z = norm(sub(e,c)), x = norm(cross(u,z)), y = cross(z,x);
+    return new Float32Array([x[0],y[0],z[0],0, x[1],y[1],z[1],0, x[2],y[2],z[2],0, -dot(x,e),-dot(y,e),-dot(z,e),1]); },
+  fromModel(m) { return new Float32Array([m[0],m[1],m[2],0, m[3],m[4],m[5],0, m[6],m[7],m[8],0, m[9],m[10],m[11],1]); },
+  ident() { return new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]); },
+  rinv(m) { // inverse of a rigid transform
+    const o = new Float32Array([m[0],m[4],m[8],0, m[1],m[5],m[9],0, m[2],m[6],m[10],0, 0,0,0,1]);
+    o[12] = -(m[0]*m[12]+m[1]*m[13]+m[2]*m[14]); o[13] = -(m[4]*m[12]+m[5]*m[13]+m[6]*m[14]); o[14] = -(m[8]*m[12]+m[9]*m[13]+m[10]*m[14]); return o; },
+  fromPose(p) { // p = [r00..r22 row-major, tx,ty,tz]
+    return new Float32Array([p[0],p[3],p[6],0, p[1],p[4],p[7],0, p[2],p[5],p[8],0, p[9],p[10],p[11],1]); },
+};
+const sub=(a,b)=>[a[0]-b[0],a[1]-b[1],a[2]-b[2]], add=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]];
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2], cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const norm=a=>{const l=Math.hypot(...a)||1;return [a[0]/l,a[1]/l,a[2]/l]}, scl=(a,s)=>[a[0]*s,a[1]*s,a[2]*s];
+const hex=h=>[parseInt(h.slice(1,3),16)/255,parseInt(h.slice(3,5),16)/255,parseInt(h.slice(5,7),16)/255];
+
+// ---------------------------------------------------------------- renderer (one per canvas)
+const VS = `#version 300 es
+in vec3 pos; uniform mat4 uVP, uM; out vec3 vW;
+void main(){ vec4 w = uM*vec4(pos,1.0); vW = w.xyz; gl_Position = uVP*w; }`;
+const FS = `#version 300 es
+precision highp float; in vec3 vW; uniform vec3 uCol; uniform float uA; uniform vec3 uEye; out vec4 o;
+void main(){ vec3 n = normalize(cross(dFdx(vW), dFdy(vW)));
+  vec3 L1 = normalize(vec3(0.35,0.85,0.45)), L2 = normalize(uEye - vW);
+  float d = 0.38 + 0.42*abs(dot(n,L1)) + 0.25*abs(dot(n,L2));
+  o = vec4(uCol*min(d,1.15), uA); }`;
+class Renderer {
+  constructor(canvas, data) {
+    this.c = canvas; this.d = data;
+    const gl = this.gl = canvas.getContext("webgl2", {antialias:true});
+    if (!gl) throw new Error("需要 WebGL2");
+    const sh = (t,s)=>{const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);
+      if(!gl.getShaderParameter(x,gl.COMPILE_STATUS)) throw gl.getShaderInfoLog(x); return x;};
+    const p = this.p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER,VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER,FS));
+    gl.linkProgram(p); gl.useProgram(p);
+    this.u = {}; for (const n of ["uVP","uM","uCol","uA","uEye"]) this.u[n] = gl.getUniformLocation(p, n);
+    this.aPos = gl.getAttribLocation(p, "pos");
+    this.vao = {};
+    gl.enable(gl.DEPTH_TEST); gl.clearColor(0.93,0.945,0.96,1);
+    this.cam = {target:[0,0,0], dist:1000, yaw:-0.8, pitch:0.45};
+    this.bindControls();
+  }
+  rep(k) { // lazily upload a representation
+    if (this.vao[k]) return this.vao[k];
+    const gl = this.gl, R = this.d.reps[k];
+    const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+    const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, R.V, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(this.aPos); gl.vertexAttribPointer(this.aPos, 3, gl.FLOAT, false, 0, 0);
+    const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, R.F, gl.STATIC_DRAW);
+    gl.bindVertexArray(null);
+    return this.vao[k] = {vao, n: R.F.length};
+  }
+  dynRep(g) {  // a mesh rebuilt every frame (a belt following its pulleys)
+    const gl = this.gl; let d = this._dyn || (this._dyn = []);
+    let slot = d[g.slot || 0];
+    if (!slot) { const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+      const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb);
+      gl.enableVertexAttribArray(this.aPos); gl.vertexAttribPointer(this.aPos, 3, gl.FLOAT, false, 0, 0);
+      const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
+      gl.bindVertexArray(null); slot = d[g.slot || 0] = {vao, vb, ib}; }
+    gl.bindVertexArray(slot.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, slot.vb); gl.bufferData(gl.ARRAY_BUFFER, g.V, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, slot.ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, g.F, gl.DYNAMIC_DRAW);
+    gl.bindVertexArray(null);
+    return {vao: slot.vao, n: g.F.length};
+  }
+  resize() { const r = window.devicePixelRatio || 1, w = this.c.clientWidth, h = this.c.clientHeight;
+    if (this.c.width !== Math.round(w*r) || this.c.height !== Math.round(h*r)) { this.c.width = Math.round(w*r); this.c.height = Math.round(h*r); } }
+  // the model's own "up" (Y for most models, Z for one drawn Z-up): yaw turns about it, pitch tilts to it
+  setUp(u) { const U = norm(u), A = Math.abs(U[0]) < 0.9 ? [1,0,0] : [0,0,1]; const B = norm(cross(A, U));
+    this.basis = {A: cross(U, B), U, B}; }
+  eye() { const c = this.cam, cp = Math.cos(c.pitch), b = this.basis || {A:[1,0,0], U:[0,1,0], B:[0,0,1]};
+    return add(c.target, scl(add(add(scl(b.A, cp*Math.sin(c.yaw)), scl(b.U, Math.sin(c.pitch))), scl(b.B, cp*Math.cos(c.yaw))), c.dist)); }
+  upv() { return (this.basis || {U:[0,1,0]}).U; }
+  vp() { this.resize(); const asp = this.c.width/this.c.height;
+    return M4.mul(M4.persp(0.7, asp, this.cam.dist*0.01, this.cam.dist*20), M4.look(this.eye(), this.cam.target, this.upv())); }
+  draw(items) { // items: [{rep, m(Float32Array16), col:[r,g,b], a}]
+    const gl = this.gl; this.resize(); gl.viewport(0,0,this.c.width,this.c.height);
+    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    const VP = this.VP = this.vp(); gl.useProgram(this.p);
+    gl.uniformMatrix4fv(this.u.uVP, false, VP); gl.uniform3fv(this.u.uEye, this.eye());
+    const pass = (transparent) => { for (const it of items) { if ((it.a < 1) !== transparent) continue;
+      const r = it.dyn ? this.dynRep(it.dyn) : this.rep(it.rep); gl.bindVertexArray(r.vao);
+      gl.uniformMatrix4fv(this.u.uM, false, it.m); gl.uniform3fv(this.u.uCol, it.col); gl.uniform1f(this.u.uA, it.a);
+      gl.drawElements(gl.TRIANGLES, r.n, gl.UNSIGNED_INT, 0); } };
+    gl.disable(gl.BLEND); pass(false);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); pass(true); gl.depthMask(true);
+  }
+  project(p) { const v = this.VP; const x = v[0]*p[0]+v[4]*p[1]+v[8]*p[2]+v[12], y = v[1]*p[0]+v[5]*p[1]+v[9]*p[2]+v[13],
+      w = v[3]*p[0]+v[7]*p[1]+v[11]*p[2]+v[15]; if (w <= 0) return null;
+    return [(x/w*0.5+0.5)*this.c.clientWidth, (0.5-y/w*0.5)*this.c.clientHeight]; }
+  fit(lo, hi) { const c = scl(add(lo,hi),0.5); this.cam.target = c; this.cam.dist = Math.hypot(...sub(hi,lo))*1.1; }
+  bindControls() {
+    const c = this.c, cam = this.cam; let pts = new Map(), last = null;
+    // a part can be grabbed and dragged along its own motion (ongrab says yes); anything else turns the view
+    c.addEventListener("pointerdown", e => {
+      if (pts.size === 0 && e.button === 0 && !e.shiftKey && this.ongrab && this.ongrab(e)) {
+        this.grabbing = e.pointerId; c.setPointerCapture(e.pointerId); return; }
+      c.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); last = null; });
+    const up = e => { if (this.grabbing === e.pointerId) { this.grabbing = null; this.ondrop && this.ondrop(e); return; }
+      pts.delete(e.pointerId); last = null; };
+    c.addEventListener("pointerup", up);
+    c.addEventListener("pointercancel", up);
+    c.addEventListener("pointerleave", e => { if (!pts.size && this.grabbing == null && this.onhover) this.onhover(null); });
+    c.addEventListener("pointermove", e => {
+      if (this.grabbing === e.pointerId) { this.ondrag && this.ondrag(e); return; }
+      if (!pts.has(e.pointerId)) { this.onhover && this.onhover(e); return; } const prev = pts.get(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]);
+      const dx = e.clientX - prev[0], dy = e.clientY - prev[1];
+      if (pts.size === 1 && !(e.buttons & 2) && !e.shiftKey) { cam.yaw -= dx*0.006; cam.pitch = Math.max(-1.5, Math.min(1.5, cam.pitch + dy*0.006)); }
+      else if (pts.size === 1) { this.pan(dx, dy); }
+      else { const ps = [...pts.values()], d = Math.hypot(ps[0][0]-ps[1][0], ps[0][1]-ps[1][1]);
+        const mid = [(ps[0][0]+ps[1][0])/2, (ps[0][1]+ps[1][1])/2];
+        if (last) { cam.dist *= last.d/d; this.pan(mid[0]-last.m[0], mid[1]-last.m[1]); } last = {d, m: mid}; }
+      this.onchange && this.onchange(); });
+    c.addEventListener("wheel", e => { e.preventDefault(); cam.dist *= Math.exp(e.deltaY*0.0012); this.onchange && this.onchange(); }, {passive:false});
+    c.addEventListener("contextmenu", e => e.preventDefault());
+  }
+  pan(dx, dy) { const e = this.eye(), f = norm(sub(this.cam.target, e)), r = norm(cross(f,this.upv())), u = cross(r,f);
+    const k = this.cam.dist*0.0013; this.cam.target = add(this.cam.target, add(scl(r,-dx*k), scl(u,dy*k))); }
+}
+
+// ---------------------------------------------------------------- data
+const STATUS = [["interference","干涉","#e53935"],["workpiece","碰到工件","#fb8c00"],["limit","機構極限","#fbc02d"],["free","無干涉","#43a047"]];
+let D, main, pop, shown = new Set(STATUS.map(s=>s[0]));
+async function load() {
+  let base = null; try { base = new URL(".", location.href); } catch (e) { }   // (a page shown inside another app may have no usable address)
+  const getMesh = async () => {
+    const r = await fetch(base ? new URL("mesh.bin", base) : "mesh.bin").catch(() => null);
+    if (r && r.ok) return r.arrayBuffer();
+    const j = await (await fetch(base ? new URL("mesh.json", base) : "mesh.json")).json();     // hosted variant: base64 in JSON
+    const b = atob(j.b64), u = new Uint8Array(b.length);
+    for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+    return u.buffer;
+  };
+  // a single-file layout (opened straight from disk) carries its data inside the page
+  const emb = document.getElementById("embedded-scene");
+  const [js, bin] = emb ? [JSON.parse(emb.textContent), (() => { const b = atob(document.getElementById("embedded-mesh").textContent.trim()),
+      u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u.buffer; })()]
+    : await Promise.all([fetch(base ? new URL("scene.json", base) : "scene.json").then(r=>r.json()), getMesh()]);
+  for (const R of js.reps) { const nv = R.nv, nf = R.nf, o = R.off + 8;
+    R.V = new Float32Array(bin, o, nv*3); R.F = new Uint32Array(bin, o + nv*12, nf*3);
+    let lo=[1e30,1e30,1e30], hi=[-1e30,-1e30,-1e30]; for (let i=0;i<nv;i++) for (let k=0;k<3;k++){const v=R.V[i*3+k]; if(v<lo[k])lo[k]=v; if(v>hi[k])hi[k]=v;}
+    R.c = scl(add(lo,hi),0.5); R.r = Math.hypot(...sub(hi,lo))/2; }
+  for (const I of js.instances) { I.M = M4.fromModel(I.m); const R = js.reps[I.rep];
+    I.c = [I.M[0]*R.c[0]+I.M[4]*R.c[1]+I.M[8]*R.c[2]+I.M[12], I.M[1]*R.c[0]+I.M[5]*R.c[1]+I.M[9]*R.c[2]+I.M[13], I.M[2]*R.c[0]+I.M[6]*R.c[1]+I.M[10]*R.c[2]+I.M[14]]; I.r = R.r; }
+  js.byId = new Map(js.instances.map(I=>[I.id, I]));
+  return js;
+}
+const GRAY = [0.74,0.76,0.80], ORANGE = [0.97,0.57,0.16], RED = [0.9,0.15,0.15], BLUE=[0.3,0.52,0.93], PAYCOL=[0.55,0.72,0.95];
+
+function buildChips() {
+  const el = document.getElementById("chips"); el.innerHTML = "";
+  for (const [k, t, c] of STATUS) { const n = D.markers.filter(m=>m.status===k).length; if (!n) continue;
+    const ch = document.createElement("div"); ch.className = "chip card" + (shown.has(k) ? "" : " off");
+    ch.innerHTML = `<span class="dot" style="background:${c}"></span>${t} ${n}`;
+    ch.onclick = () => { shown.has(k) ? shown.delete(k) : shown.add(k); buildChips(); buildList(); placeMarkers(); }; el.appendChild(ch); }
+}
+function buildList() {
+  const L = document.getElementById("list"); L.innerHTML = "";
+  const order = {interference:0, workpiece:1, limit:2, free:3};
+  // driven motions first: what the machine really does; passive ones (free, but nothing drives them) after
+  const ms = D.markers.filter(m=>shown.has(m.status)).sort((a,b)=>((a.powered===false)-(b.powered===false)) || (order[a.status]??9)-(order[b.status]??9));
+  for (const m of ms) { const r = document.createElement("div"); r.className = "row";
+    const dw = m.drive_why ? `<div class="s" style="opacity:.75">${m.powered === false ? "" : "⚡ "}${m.drive_why}</div>` : "";
+    r.innerHTML = `<span class="dot" style="background:${m.color}"></span><div><div class="t">${m.parts}</div>
+      <div class="s">${m.powered === false ? "✋ 無動力・可用手推動 · " : ""}${m.status_text} · ${m.driver.replace(/（.*?）/g,"")} · ${m.tested}</div>${dw}</div>`;
+    r.onclick = () => openLive(m, true); L.appendChild(r); }
+  const c = {}; for (const m of D.markers) c[m.status] = (c[m.status]||0)+1;
+  const np = D.markers.filter(m=>m.powered !== false).length;
+  document.getElementById("summary").textContent =
+    `共 ${D.markers.length} 個可動部件（有動力 ${np}、無動力 ${D.markers.length - np}）：` + STATUS.filter(s=>c[s[0]]).map(s=>`${s[1]} ${c[s[0]]}`).join("、");
+  // work cycles simulated with rigid-body dynamics
+  const dyn = (D.cycles || []).filter(c => c.dynamic);
+  if (dyn.length) {
+    const h = document.createElement("div"); h.className = "row"; h.style.display = "block";
+    h.innerHTML = `<div class="t">工作循環（剛體動力學：重力、慣性、摩擦）</div>` + dyn.map((c, k) => {
+      const s = c.stats || {}, peaks = Object.keys(s).filter(x => x.startsWith("peak_") && x !== "peak_force")
+        .map(x => `${s[x].who} ${(s[x].N / 1000).toFixed(1)} kN（${s[x].t < 0 ? "準備階段" : "第 " + s[x].t + " 秒"}）`).join("、");
+      return `<div class="s">第 ${k + 1} 台：最大傾斜 ${s.max_tilt}°、桶子在叉架上滑動 ${s.max_slip} mm、` +
+             `最大下落速度 ${s.fall_speed} m/s、結束時桶子位移 ${s.final_offset_mm} mm／傾斜 ${s.final_tilt}°。` +
+             `峰值接觸力：${peaks}</div>`; }).join("") +
+      `<div class="s">按「▶ 整條產線運動」即時播放（${(dyn[0].frames.length * dyn[0].dt).toFixed(1)} 秒一個循環）。</div>`;
+    L.insertBefore(h, L.firstChild);
+  }
+}
+let mkEls = [];
+function placeMarkers() {
+  const box = document.getElementById("markers");
+  if (!mkEls.length) for (const m of D.markers) { const e = document.createElement("div"); e.className = "mk";
+    e.style.background = m.color; e.title = `${m.status_text}：${m.parts}`; e.onclick = () => openLive(m, false); box.appendChild(e); mkEls.push(e);
+    if (m.powered === false) { e.classList.add("passive"); e.style.borderColor = m.color; e.textContent = "✋";
+      e.title = `無動力・可用手推動（${m.status_text}）：${m.parts}`; } }
+  D.markers.forEach((m, i) => { const e = mkEls[i], p = main.project(m.pos);
+    if (!p || !shown.has(m.status)) { e.style.display = "none"; return; }
+    e.style.display = ""; e.style.left = p[0] + "px"; e.style.top = p[1] + "px";
+    e.style.zIndex = m.status === "interference" ? 3 : m.status === "free" ? 1 : 2; });
+  // the control bar of the part being moved sits right next to its marker
+  const lp = document.getElementById("livepanel");
+  if (live && lp.style.display !== "none") {
+    const p = main.project(live.pos), st_ = document.getElementById("stage") || lp.parentElement;
+    const W = st_.clientWidth, Hh = st_.clientHeight, w = lp.offsetWidth, h = lp.offsetHeight;
+    if (p) { lp.style.left = Math.max(8, Math.min(W - w - 8, p[0] + 18)) + "px"; lp.style.top = Math.max(8, Math.min(Hh - h - 8, p[1] - h / 2)) + "px";
+      lp.style.bottom = "auto"; } }
+}
+// ---------------------------------------------------------------- whole-line playback
+let linePlay = false, lineT0 = 0, lineMap = null;
+function buildLineMap() {
+  // every moving instance follows exactly one marker: cylinders/slides first, then limited rotations, then free rollers
+  // each part follows the most specific motion (fewest moving parts): a clamp cylinder's plate belongs to
+  // the clamp, and the clamp rides on the lifting fork through its parent link
+  const pr = m => (m.kind !== "R" ? 0 : (m.status === "free" ? 2 : 1));
+  const size = m => m.bodies.reduce((s, b) => s + b.length, 0);
+  const ms = D.markers.filter(m => m.track && m.track.length > 1).sort((a, b) => pr(a) - pr(b) || size(a) - size(b));
+  const map = new Map();
+  for (const m of ms)
+    m.bodies.forEach((ids, bi) => { for (const id of ids) if (!map.has(id)) map.set(id, {m, bi}); });
+  // workpieces go with the biggest motion that carries them (the lift, not the clamp)
+  for (const m of [...ms].sort((a, b) => size(b) - size(a)))
+    for (const p of (m.payload || [])) for (const id of p.ids) {     // one entry per direction of travel
+      const a = map.get(id);
+      if (!a) map.set(id, {m, pays: [p]}); else if (a.m === m && a.pays) a.pays.push(p); }
+  linkParents(map);
+  linkSequences();
+  // simulated work cycles (kinematics + gravity on the workpiece) override everything they contain
+  for (const c of (D.cycles || [])) {
+    c.groups.forEach((ids, gi) => ids.forEach(id => map.set(id, {cyc: c, gi})));
+    c.drum.forEach(id => map.set(id, {cyc: c, gi: c.groups.length, drum: true}));
+  }
+  return map;
+}
+// work cycle for a clamp mounted on a lift: close -> lift -> lower until it sits on the rollers -> open
+function linkSequences() {
+  for (const m of D.markers) m.seq = null;
+  for (const c of D.markers) {
+    if (c.kind === "R" || !c.parent || !c.track || c.track.length < 2) continue;
+    const lift = c.parent.m;
+    const pushes = (c.payload || []).filter(p => (p.mode || []).some(x => x === "push" || x === "pickup"));
+    const lp = (lift.payload || []).filter(p => p.release != null || p.pickup != null);
+    if (!pushes.length || !lp.length || lift.kind === "R" || lift.seq) continue;
+    const ends = tr => [0, tr.length - 1];
+    // lift: the end where the workpiece is set down / picked up is "down"
+    const sHome = lp[0].release != null ? lp[0].release : lp[0].pickup;
+    const [a0, a1] = ends(lift.track);
+    const liftHome = Math.abs(lift.track[a0][0] - sHome) <= Math.abs(lift.track[a1][0] - sHome) ? a0 : a1;
+    // clamp: the end in its pushing direction is "closed"
+    const [b0, b1] = ends(c.track);
+    const closed = pushes[0].dir > 0 ? (c.track[b1][0] >= c.track[b0][0] ? b1 : b0) : (c.track[b1][0] <= c.track[b0][0] ? b1 : b0);
+    lift.seq = {role: "lift", home: liftHome, far: liftHome === a0 ? a1 : a0};
+    c.seq = {role: "clamp", open: closed === b0 ? b1 : b0, closed};
+  }
+}
+function seqFrame(m, t) {
+  const u = (t / 12000) % 1, q = m.seq;
+  let fl, fc;                                   // 0..1 progress of lift (down->up) and clamp (open->closed)
+  if (u < 0.2) { fl = 0; fc = u / 0.2; }
+  else if (u < 0.5) { fl = (u - 0.2) / 0.3; fc = 1; }
+  else if (u < 0.8) { fl = 1 - (u - 0.5) / 0.3; fc = 1; }
+  else { fl = 0; fc = 1 - (u - 0.8) / 0.2; }
+  const lerp = (i0, i1, f) => Math.round(i0 + (i1 - i0) * f);
+  return q.role === "lift" ? lerp(q.home, q.far, fl) : lerp(q.open, q.closed, fc);
+}
+// a mechanism mounted on a part that itself moves (rollers on a flipping fork) rides along with it
+function linkParents(map) {
+  for (const m of D.markers) {
+    m.parent = null;
+    for (const id of (m.anchor || [])) { const a = map.get(id);
+      // a freely spinning roller does not carry what touches it (rollers resting against a tapered drive
+      // roller would otherwise be swung round it)
+      if (a && a.m !== m && a.bi !== undefined && !(a.m.kind === "R" && a.m.status === "free")) { m.parent = {m: a.m, bi: a.bi}; break; } }
+  }
+  for (const m of D.markers) { let p = m.parent, k = 0;          // no cycles
+    while (p && k < 8) { if (p.m === m) { m.parent = null; break; } p = p.m.parent; k++; } }
+}
+// does a part of m ride on m's parent?  A pulley on the frame turned by the same belt as the carriage is in
+// m's motion but stays where it is when the parent moves; only what the parent's body takes along is carried
+const carriedCache = new Map();
+function carriedWith(m, I) {
+  const p = m.parent; if (!p) return false;
+  const key = m.id + ":" + I.id; if (carriedCache.has(key)) return carriedCache.get(key);
+  let ok = true;
+  const bj = p.m.bodies.findIndex(b => b.includes(I.id));
+  if (bj < 0) ok = false;                       // stands still while the parent moves
+  else { const fr = p.m.track[p.m.track.length - 1], Q1 = M4.fromPose(fr[bj+1]), Q2 = M4.fromPose(fr[p.bi+1]);
+    ok = Math.hypot(...sub(xf(Q1, I.c), xf(Q2, I.c))) < 1; }
+  carriedCache.set(key, ok); return ok;
+}
+function carry(m, getFrame) {                                    // world motion of everything mounted on m's parent chain
+  let P = null, p = m.parent, k = 0;
+  while (p && k < 8) { const fr = p.m.track[getFrame(p.m)]; const Q = M4.fromPose(fr[p.bi+1]); P = P ? M4.mul(Q, P) : Q; p = p.m.parent; k++; }
+  return P;
+}
+// where a workpiece is at this frame: picked up at p.pickup, set down at p.release, else riding its body
+function payPose(p, fr) {
+  if (!p) return null;
+  const s = Math.abs(fr[0]);
+  if (p.pickup != null && s < Math.abs(p.pickup)) return null;
+  if (p.release != null && s > Math.abs(p.release)) return M4.fromPose(p.rpose);
+  const B = M4.fromPose(fr[p.body+1]);
+  return p.pinv ? M4.mul(B, M4.fromPose(p.pinv)) : B;
+}
+function lineFrame(m, t) {
+  const n = m.track.length;
+  // nothing drives it (a door, a hand slide): it stays where it was left, the machine does not move it
+  if (m.powered === false && !isSpin(m)) return held.has(m) ? held.get(m) : restFrame(m);
+  if (m.seq) return seqFrame(m, t);
+  if (m.kind === "R" && m.status === "free") {               // keep turning
+    const u = (t / 6000) % 1; return Math.min(n - 1, Math.floor(u * (n - 1)));
+  }
+  const ph = (t / 6000) % 2, s = ph <= 1 ? ph : 2 - ph;     // back and forth over the free range
+  return Math.min(n - 1, Math.round(s * (n - 1)));
+}
+const PICKCOL = [0.62, 0.36, 0.98], HOTCOL = [0.98, 0.25, 0.55], HOVERCOL = [0.99, 0.72, 0.38];
+// ---------------------------------------------------------------- moving one part right in the main view
+// Clicking a marker moves that part where it is, in the whole model: drag the slider (a door opens, a lift
+// rises) or press play.  "透視" makes everything else see-through, so a collision hidden behind a door or a
+// cover is still visible (the parts it hits turn red).
+let live = null, liveXray = true, livePlaying = false, livePhase = 0, liveT = 0, liveF = 0;
+// where the user left each part (a door pushed to 120 deg stays open while other parts are looked at)
+const held = new Map();                   // marker -> frame index
+function heldMap(except) {                // instance id -> transform of every held part
+  const out = new Map();
+  for (const [m, f] of held) { if (m === except) continue; const fr = m.track[f]; if (!fr) continue;
+    m.bodies.forEach((ids, bi) => { const P = M4.fromPose(fr[bi+1]); for (const id of ids) out.set(id, P); }); }
+  return out;
+}
+function liveItems() {
+  const m = live, fr = m.track[liveF], hits = new Set(m.hits);
+  const hot = m.hit_from == null || Math.abs(fr[0]) >= Math.abs(m.hit_from) - 0.5;
+  const moved = new Map();
+  m.bodies.forEach((ids, bi) => { const P = M4.fromPose(fr[bi+1]); for (const id of ids) moved.set(id, [P, ORANGE]); });
+  for (const k of (m._kids || [])) moved.set(k.id, [M4.fromPose(fr[k.bi+1]), ORANGE]);
+  for (const id of (m._pay || [])) { const p = (m.payload||[]).find(q => q.ids.includes(id) && Math.sign(fr[0]) === q.dir);
+    const P = payPose(p, fr); moved.set(id, [P || M4.ident(), PAYCOL]); }
+  const out = [], hm = heldMap(m);
+  for (const I of D.instances) {
+    const mv = moved.get(I.id) || (hm.has(I.id) ? [hm.get(I.id), GRAY] : null);
+    if (mv) out.push({id:I.id, rep:I.rep, m: M4.mul(mv[0], I.M), col: hits.has(I.id) && hot ? RED : mv[1], a: mv[1] === GRAY && liveXray ? 0.13 : 1});
+    else if (hits.has(I.id) && hot) out.push({id:I.id, rep:I.rep, m:I.M, col:RED, a:1});
+    else out.push({id:I.id, rep:I.rep, m:I.M, col:GRAY, a: liveXray ? 0.13 : 1});
+  }
+  return out;
+}
+function openLive(m, fly) {
+  if (sim) stopSim(); if (linePlay) document.getElementById("lineplay").click(); if (pickMode) setPickMode(false);
+  live = m; liveT = 0; liveF = 0;
+  m._pay = new Set((m.payload||[]).flatMap(p => p.ids));
+  if (!lineMap) lineMap = buildLineMap();
+  m._kids = [];
+  for (const k of D.markers) if (k.parent && k.parent.m === m) k.bodies.forEach(ids => ids.forEach(id => {
+    const a = lineMap.get(id); if (a && a.m === k) m._kids.push({id, bi: k.parent.bi}); }));
+  const b = document.getElementById("livebadge"); b.style.background = m.color; b.textContent = m.status_text;
+  document.getElementById("livetitle").textContent = m.parts;
+  const hint = document.getElementById("livehint");
+  hint.style.display = m.powered === false ? "block" : "none";
+  hint.textContent = "✋ " + (m.drive_why || "沒有找到馬達或氣缸帶動它") + "。直接拖曳零件或拖曳滑桿，就像用手推它（開門、關門）；放開後會留在原處";
+  const hb = document.getElementById("livehit");
+  hb.style.display = m.hits && m.hits.length ? "block" : "none";
+  hb.textContent = m.hits && m.hits.length ? `碰到：${m.with || ""}（紅色）` : "";
+  if (m.hit_pairs && m.hit_pairs.length) {
+    // a stop the user knows is not there in the real machine (or is to be ignored): leave these pairs out
+    const bt = document.createElement("button"); bt.textContent = "忽略這個阻擋，重新評估"; bt.style.marginLeft = "8px";
+    bt.title = "這幾組零件之間的碰撞以後都不算（記在這個檔案的修正裡），其餘照常";
+    bt.onclick = async () => {
+      bt.disabled = true; bt.textContent = "送出中…";
+      try { const r = await fetch("../reanalyze", {method: "POST", body: JSON.stringify({ignore_pairs: m.hit_pairs})}); const j = await r.json();
+        if (j.ok) location.href = "../"; else { bt.textContent = j.error || "無法重新分析"; } }
+      catch (e) { bt.textContent = "這個功能需要在 KineSim 程式裡開啟"; } };
+    hb.appendChild(bt); }
+  liveXray = !!(m.hits && m.hits.length);                         // see-through when there is something to see
+  document.getElementById("livexray").textContent = liveXray ? "透視：開" : "透視：關";
+  livePlaying = !(m.powered === false) ; livePhase = 0;
+  if (m.powered === false && m.track.length > 1 && !isSpin(m)) {
+    let k0 = 0; m.track.forEach((t, k) => { if (Math.abs(t[0]) < Math.abs(m.track[k0][0])) k0 = k; });
+    livePhase = k0 / (m.track.length - 1); }
+  if (held.has(m) && m.track.length > 1) { livePlaying = false; livePhase = held.get(m) / (m.track.length - 1); }
+  const ph_ = location.hash.match(/ph=([\d.]+)/); if (ph_) { livePlaying = false; livePhase = +ph_[1]; }   // testing
+  document.getElementById("liveplay").textContent = livePlaying ? "暫停" : "播放";
+  document.getElementById("livepanel").style.display = "block";
+  if (fly) { let lo=[1e30,1e30,1e30], hi=[-1e30,-1e30,-1e30];
+    for (const id of m.bodies.flat()) { const I = D.byId.get(id); if (!I) continue; for (let k=0;k<3;k++){lo[k]=Math.min(lo[k],I.c[k]-I.r);hi[k]=Math.max(hi[k],I.c[k]+I.r);} }
+    if (lo[0] < 1e29) { main.cam.target = scl(add(lo,hi),0.5); main.cam.dist = Math.max(Math.hypot(...sub(hi,lo)) * 1.8, 300); } }
+  frameMain();
+}
+function closeLive() { live = null; document.getElementById("livepanel").style.display = "none"; frameMain(); }
+function liveTick(dtm) {
+  const m = live, n = m.track.length; if (!n) return;
+  const spin = isSpin(m);
+  if (livePlaying) { liveT += dtm * popSpeed; livePhase = spin ? (liveT / SPIN_MS) % 1 : (liveT / 4000) % 2; }
+  const s_ = spin ? livePhase : (livePhase <= 1 ? livePhase : 2 - livePhase);
+  liveF = Math.min(n-1, spin ? Math.floor(s_*(n-1)) : Math.round(s_*(n-1)));
+  document.getElementById("livescrub").value = Math.round(s_*1000);
+  document.getElementById("liveval").textContent = `${m.track[liveF][0].toFixed(1)}${m.kind === "R" ? "°" : " mm"}`;
+}
+document.getElementById("liveclose").onclick = closeLive;
+document.getElementById("livemore").onclick = () => { if (live) { const m = live; closeLive(); openMarker(m); } };
+document.getElementById("livexray").onclick = () => { liveXray = !liveXray;
+  document.getElementById("livexray").textContent = liveXray ? "透視：開" : "透視：關"; frameMain(); };
+document.getElementById("liveplay").onclick = () => { livePlaying = !livePlaying;
+  if (!livePlaying && live) held.set(live, liveF);
+  if (livePlaying && live) liveT = livePhase * (isSpin(live) ? SPIN_MS : 4000);
+  document.getElementById("liveplay").textContent = livePlaying ? "暫停" : "播放"; };
+document.getElementById("livescrub").oninput = e => { livePlaying = false; document.getElementById("liveplay").textContent = "播放";
+  livePhase = e.target.value / 1000; liveTick(0); if (live) held.set(live, liveF); frameMain(); };
+document.getElementById("livereset").onclick = () => { if (!live) return; held.delete(live);
+  let k0 = 0; live.track.forEach((t, k) => { if (Math.abs(t[0]) < Math.abs(live.track[k0][0])) k0 = k; });
+  livePlaying = false; livePhase = live.track.length > 1 ? k0 / (live.track.length - 1) : 0; liveTick(0); frameMain(); };
+let fixOn = new Set(), fixHot = new Set();          // parts of ticked / pointed-at screw candidates (correction panel)
+function mainItems() {
+  if (live && !pickMode && !linePlay && !sim) return liveItems();
+  if (!pickMode && !linePlay && !sim && (fixOn.size || fixHot.size))
+    return D.instances.map(I => ({rep:I.rep, m:I.M, col: fixHot.has(I.id) ? HOTCOL : fixOn.has(I.id) ? PICKCOL : GRAY, a:1}));
+  if (pickMode) return D.instances.map(I => ({rep:I.rep, m:I.M, col: picked.has(I.id) ? PICKCOL : GRAY, a:1}));
+  if (!linePlay && !sim) { const hm = heldMap(null), C = D._center || (D._center = scl(add(D.bbox[0], D.bbox[1]), 0.5)), k = explode * 0.9;
+    return D.instances.map(I => { let Mx = hm.has(I.id) ? M4.mul(hm.get(I.id), I.M) : I.M;
+      if (k > 0) { Mx = new Float32Array(Mx); Mx[12] += (I.c[0]-C[0])*k; Mx[13] += (I.c[1]-C[1])*k; Mx[14] += (I.c[2]-C[2])*k; }
+      return {id:I.id, rep:I.rep, m: Mx, col:GRAY, a:1}; }); }
+  if (!lineMap) lineMap = buildLineMap();
+  const tf = location.hash.match(/lt=(\d+)/);
+  const t = tf ? +tf[1] : lineT, fcache = new Map();
+  const T = m => sim ? (sim.mt.get(m) || 0) : t;                 // in the line simulation every mechanism has its own clock
+  const on = m => !sim || sim.active.has(m);
+  const out = [];
+  for (const I of D.instances) {
+    const a = lineMap.get(I.id); if (!a) { out.push({rep:I.rep, m:I.M, col:GRAY, a:1, id:I.id}); continue; }
+    if (sim && (a.drum || a.pays)) continue;                     // the drawn workpieces are replaced by the generated one
+    if (a.cyc) {
+      const n = a.cyc.frames.length, tc = sim ? (sim.ct.get(a.cyc) || 0) : t;
+      const f = a.cyc.dt ? Math.min(sim ? n - 1 : 1e9, Math.floor(tc / 1000 / a.cyc.dt)) % n : Math.floor(((tc / 12000) % 1) * n) % n;
+      out.push({id:I.id, rep:I.rep, m: M4.mul(M4.fromPose(a.cyc.frames[f][a.gi]), I.M),
+              col: a.drum ? PAYCOL : (a.gi === a.cyc.ground || (sim && !sim.active.has(a.cyc)) ? GRAY : ORANGE), a:1});
+      continue;
+    }
+    const gf = mm => { let f = fcache.get(mm); if (f === undefined) { f = lineFrame(mm, T(mm)); fcache.set(mm, f); } return f; };
+    const fr = a.m.track[gf(a.m)];
+    const C = carriedWith(a.m, I) ? carry(a.m, gf) : null;
+    const wrap = X => C ? M4.mul(C, X) : X;
+    if (a.pays) {                                              // carried workpiece (same rule as the pop-up)
+      const p = a.pays.find(q => Math.sign(fr[0]) === q.dir); const P = payPose(p, fr);
+      out.push({id:I.id, rep:I.rep, m: wrap(P ? M4.mul(P, I.M) : I.M), col: PAYCOL, a:1}); continue;
+    }
+    if (sim && !sim.active.has(a.m) && held.has(a.m)) {        // a part the user left open stays open
+      out.push({id:I.id, rep:I.rep, m: M4.mul(M4.fromPose(a.m.track[held.get(a.m)][a.bi+1]), I.M), col: GRAY, a:1}); continue; }
+    out.push({id:I.id, rep:I.rep, m: wrap(M4.mul(M4.fromPose(fr[a.bi+1]), I.M)), col: on(a.m) && !(a.m.powered === false && !isSpin(a.m)) ? ORANGE : GRAY, a:1});
+  }
+  if (sim && sim.alarm && sim.alarm.ids.length) { const bad = new Set(sim.alarm.ids);
+    for (const it of out) if (it.id != null && bad.has(it.id)) it.col = RED; }
+  if (sim) out.push({rep: sim.rep, m: sim.W, col: sim.alarm ? RED : PAYCOL, a: 1});
+  return out;
+}
+const shownM = new Map(), ghostIds = new Set();      // what each part looks like right now (for picking)
+let explode = 0, hoverM = null, hoverIds = new Set();
+function frameMain() {
+  const hc = document.getElementById("hintcard"); if (hc) hc.style.display = sim || linePlay || pickMode || live ? "none" : "";
+  let items = mainItems();
+  shownM.clear(); ghostIds.clear();
+  for (const it of items) if (it.id != null) { if (it.m) shownM.set(it.id, it.m); if (it.a < 1) ghostIds.add(it.id); }
+  if (hoverIds.size) for (const it of items) if (it.id != null && hoverIds.has(it.id) && it.col === GRAY) it.col = HOVERCOL;
+  items = chainItems(beltItems(items));
+  const pd = location.hash.match(/pdbg=([^&]+)/);
+  if (pd) { const re = new RegExp(decodeURIComponent(pd[1]), "i"); let pre = document.getElementById("pdbg");
+    if (!pre) { pre = document.createElement("pre"); pre.id = "pdbg"; document.body.appendChild(pre); }
+    pre.textContent = "PD" + JSON.stringify(items.filter(it => it.id != null && D.byId.get(it.id) && re.test(D.byId.get(it.id).name)).map(it => [D.byId.get(it.id).name, xf(it.m, D.reps[D.byId.get(it.id).rep].c).map(Math.round)])) + "END"; }
+  main.draw(items); placeMarkers(); drawGizmo(); }
+// ---------------------------------------------------------------- belts
+// A belt is drawn again every frame through its pulleys, idlers and clamps where they are now: the carriage
+// it is clamped to pulls it along, the spans between pulleys grow and shrink (CoreXY), the wraps stay on the
+// pulleys.  (The belt as drawn in the CAD cannot follow; it is replaced.)
+function poseOfPart(id) {                  // where a part's body is now, relative to the CAD
+  const I = D.byId.get(id); if (!I) return null; const Mn = shownM.get(id); if (!Mn || Mn === I.M) return null;
+  return M4.mul(Mn, M4.rinv(I.M));
+}
+const xf = (P, p) => P ? [P[0]*p[0]+P[4]*p[1]+P[8]*p[2]+P[12], P[1]*p[0]+P[5]*p[1]+P[9]*p[2]+P[13], P[2]*p[0]+P[6]*p[1]+P[10]*p[2]+P[14]] : p;
+function beltPath(b) {
+  const n = b.normal, pts = [];
+  // a basis of the belt plane
+  const e1 = norm(Math.abs(n[0]) < 0.9 ? cross(n, [1,0,0]) : cross(n, [0,1,0])), e2 = cross(n, e1);
+  for (const j of b.path) {
+    const P = poseOfPart(j.part);
+    if (j.c) {                               // round it goes: an arc from where it comes on to where it leaves
+      const c = xf(P, j.c);
+      const t = P ? sub(c, j.c) : [0,0,0];      // the pulley's move (its turning does not move the belt path)
+      const a = q => { const d = sub(q, j.c); return Math.atan2(dot(d, e2), dot(d, e1)); };
+      const r = Math.hypot(dot(sub(j.Pin, j.c), e1), dot(sub(j.Pin, j.c), e2));
+      let a0 = a(j.Pin), a1 = a(j.Pout), am = a(j.mid);
+      const ccw = (x, y) => ((y - x) % (2*Math.PI) + 2*Math.PI) % (2*Math.PI);
+      if (ccw(a0, am) > ccw(a0, a1)) a1 = a0 - (2*Math.PI - ccw(a0, a1)); else a1 = a0 + ccw(a0, a1);
+      const k = Math.max(2, Math.ceil(Math.abs(a1 - a0) / 0.2)), h = dot(sub(j.Pin, j.c), n);
+      for (let i = 0; i <= k; i++) { const u = a0 + (a1 - a0) * i / k;
+        pts.push(add(add(add(j.c, t), add(scl(e1, r * Math.cos(u)), scl(e2, r * Math.sin(u)))), scl(n, h))); }
+    } else { pts.push(xf(P, j.Pin)); pts.push(xf(P, j.Pout)); }
+  }
+  if (b.closed && pts.length) pts.push(pts[0]);
+  return pts;
+}
+function beltItems(items) {
+  if (!D.belts || !D.belts.length) return items;
+  const hide = new Set(D.belts.map(b => b.belt)), out = items.filter(it => !hide.has(it.id));
+  D.belts.forEach((b, bi) => {
+    const pts = beltPath(b); if (pts.length < 2) return;
+    const w = scl(b.normal, Math.max(1, b.width) / 2), V = new Float32Array(pts.length * 6), F = [];
+    pts.forEach((p, i) => { V.set(sub(p, w), i*6); V.set(add(p, w), i*6+3); });
+    for (let i = 0; i + 1 < pts.length; i++) { const a = 2*i; F.push(a, a+1, a+2, a+1, a+3, a+2); }
+    out.push({id: b.belt, dyn: {V, F: new Uint32Array(F), slot: bi}, m: M4.ident(), col: [0.22, 0.24, 0.28], a: 1});
+  });
+  return out;
+}
+// ---------------------------------------------------------------- drag chains
+// A drag chain rolls: when the end on the carriage travels d along the chain, the bend travels d/2 and the
+// straight run on the fixed side grows by d/2.  Each link keeps its place along the chain (s) and is put
+// where that place now is, turned with the chain there.
+function chainItems(items) {
+  if (!D.chains || !D.chains.length) return items;
+  const repl = new Map();
+  for (const c of D.chains) {
+    const PA = poseOfPart(c.fixed_part), PB = poseOfPart(c.free_part);
+    const n = c.ids.length, rest = c.rest, u = c.u, sTot = c.s[n - 1];
+    // the moving end, seen from the fixed end's body
+    const Bw = xf(PB, rest[n - 1]), Bl = PA ? xf(M4.rinv(PA), Bw) : Bw;
+    const d = dot(sub(Bl, rest[n - 1]), u);
+    const at = q => {                       // point and direction of the drawn chain at arc length q
+      // past either end the chain carries straight on: when the moving end comes back toward the fixed end the
+      // return run grows longer than it is in the model, and the links must keep lying on it
+      if (q > sTot) { const t = norm(sub(rest[n - 1], rest[n - 2])); return [add(rest[n - 1], scl(t, q - sTot)), t]; }
+      if (q < 0) return [add(rest[0], scl(u, q)), u];
+      let k = 1; while (k < n - 1 && c.s[k] < q) k++;
+      const a = c.s[k - 1], b = c.s[k], f = b > a ? (q - a) / (b - a) : 0, t = sub(rest[k], rest[k - 1]);
+      return [add(rest[k - 1], scl(t, f)), norm(t)]; };
+    const nrm = c.normal;
+    c.ids.forEach((id, i) => {
+      const I = D.byId.get(id); if (!I) return;
+      let M;
+      if (i === 0) M = PA ? M4.mul(PA, I.M) : I.M;
+      else if (i === n - 1) M = PB ? M4.mul(PB, I.M) : I.M;
+      else {
+        const s0 = c.s[i], sh = s0 - d / 2;
+        let P, T;
+        if (sh <= c.L1) { P = add(rest[0], scl(u, s0)); T = u; }
+        else { const [p, t] = at(sh); P = add(p, scl(u, d / 2)); T = t; }
+        const T0 = at(s0)[1];
+        const ang = Math.atan2(dot(nrm, cross(T0, T)), dot(T0, T)), co = Math.cos(ang), si = Math.sin(ang);
+        const [x, y, z] = nrm, C1 = 1 - co;          // rotation about the chain's bend axis
+        const R = [co + x*x*C1, y*x*C1 + z*si, z*x*C1 - y*si, 0,  x*y*C1 - z*si, co + y*y*C1, z*y*C1 + x*si, 0,
+                   x*z*C1 + y*si, y*z*C1 - x*si, co + z*z*C1, 0,  0, 0, 0, 1];
+        const r0 = rest[i], Rr0 = [R[0]*r0[0]+R[4]*r0[1]+R[8]*r0[2], R[1]*r0[0]+R[5]*r0[1]+R[9]*r0[2], R[2]*r0[0]+R[6]*r0[1]+R[10]*r0[2]];
+        R[12] = P[0] - Rr0[0]; R[13] = P[1] - Rr0[1]; R[14] = P[2] - Rr0[2];
+        M = M4.mul(new Float32Array(R), I.M);
+        if (PA) M = M4.mul(PA, M);
+      }
+      repl.set(id, M);
+    });
+  }
+  // drawn solid and dark even in the see-through view, like the belts: they are what is being watched
+  return items.map(it => it.id != null && repl.has(it.id) && !it.dyn ? Object.assign({}, it, {m: repl.get(it.id), col: it.col === GRAY ? [0.25, 0.27, 0.31] : it.col, a: 1}) : it);
+}
+// ---------------------------------------------------------------- axes in the corner
+// The model's X, Y, Z as seen from the camera.  Drag on it to turn the model; click an axis end to look
+// straight along that axis.
+function drawGizmo() {
+  const cv = document.getElementById("gizmo"); if (!cv) return;
+  const r = window.devicePixelRatio || 1, S = cv.clientWidth; if (cv.width !== S * r) { cv.width = S * r; cv.height = S * r; }
+  const g = cv.getContext("2d"); g.setTransform(r, 0, 0, r, 0, 0); g.clearRect(0, 0, S, S);
+  const fwd = norm(sub(main.cam.target, main.eye())), right = norm(cross(fwd, main.upv())), up = cross(right, fwd);
+  const R0 = S / 2, L = S * 0.34;
+  g.fillStyle = "rgba(255,255,255,.75)"; g.beginPath(); g.arc(R0, R0, S/2 - 1, 0, 7); g.fill();
+  const ax = [["X", [1,0,0], "#e5484d"], ["Y", [0,1,0], "#30a46c"], ["Z", [0,0,1], "#3e63dd"]];
+  const ends = [];
+  for (const [nm, v, col] of ax) for (const sg of [1, -1]) {
+    const d = scl(v, sg); ends.push({nm: (sg < 0 ? "−" : "") + nm, d, col, x: R0 + L * dot(d, right), y: R0 - L * dot(d, up), z: dot(d, fwd), pos: sg > 0}); }
+  ends.sort((a, b) => b.z - a.z);                                  // far ones first
+  for (const e of ends) {
+    if (e.pos) { g.strokeStyle = e.col; g.lineWidth = 2.5; g.beginPath(); g.moveTo(R0, R0); g.lineTo(e.x, e.y); g.stroke(); }
+    g.fillStyle = e.pos ? e.col : "#fff"; g.strokeStyle = e.col; g.lineWidth = 1.5;
+    g.beginPath(); g.arc(e.x, e.y, e.pos ? 9 : 6, 0, 7); g.fill(); g.stroke();
+    if (e.pos) { g.fillStyle = "#fff"; g.font = "bold 11px system-ui"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(e.nm, e.x, e.y + 0.5); }
+  }
+  drawGizmo.ends = ends;
+}
+function setupGizmo() {
+  const cv = document.getElementById("gizmo"); let drag = null;
+  cv.addEventListener("pointerdown", e => { cv.setPointerCapture(e.pointerId); drag = {x: e.clientX, y: e.clientY, moved: 0}; });
+  cv.addEventListener("pointermove", e => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
+    main.cam.yaw -= dx * 0.012; main.cam.pitch = Math.max(-1.5, Math.min(1.5, main.cam.pitch + dy * 0.012)); frameMain(); });
+  cv.addEventListener("pointerup", e => {
+    if (drag && drag.moved < 4) {                                   // a click: look along the axis clicked
+      const rc = cv.getBoundingClientRect(), x = e.clientX - rc.left, y = e.clientY - rc.top;
+      const hit = (drawGizmo.ends || []).filter(q => Math.hypot(q.x - x, q.y - y) < 12).sort((a, b) => a.z - b.z)[0];
+      if (hit) { const d = hit.d, b = main.basis || {A:[1,0,0], U:[0,1,0], B:[0,0,1]};   // camera on the +d side
+        const du = dot(d, b.U);
+        if (Math.abs(du) > 0.5) { main.cam.pitch = du > 0 ? 1.5 : -1.5; }
+        else { main.cam.pitch = 0; main.cam.yaw = Math.atan2(dot(d, b.A), dot(d, b.B)); }
+        frameMain(); } }
+    drag = null; });
+}
+
+// ---------------------------------------------------------------- line operation: one workpiece travels down the line
+let sim = null;
+const UP = () => norm(D.up || [0, 1, 0]);
+function repTop(I, up) {                                         // highest point of a part along "up"
+  const R = D.reps[I.rep], M = I.M, V = R.V; let best = -1e30;
+  const ux = M[0]*up[0]+M[1]*up[1]+M[2]*up[2], uy = M[4]*up[0]+M[5]*up[1]+M[6]*up[2], uz = M[8]*up[0]+M[9]*up[1]+M[10]*up[2];
+  const off = M[12]*up[0]+M[13]*up[1]+M[14]*up[2];
+  for (let i = 0; i < V.length; i += 3) { const h = V[i]*ux + V[i+1]*uy + V[i+2]*uz; if (h > best) best = h; }
+  return best + off;
+}
+function conveyorPath() {
+  // rollers: freely turning parts with a horizontal axis.  Rollers on one axis line count as one.
+  const up = UP(), nodes = [];
+  for (const m of D.markers) {
+    if (!(m.kind === "R" && m.status === "free") || !m.axis || Math.abs(dot(norm(m.axis), up)) > 0.3) continue;
+    const ids = m.bodies.flat().map(id => D.byId.get(id)).filter(Boolean); if (!ids.length) continue;
+    let c = [0,0,0]; for (const I of ids) c = add(c, I.c); c = scl(c, 1/ids.length);
+    let top = -1e30; for (const I of ids) top = Math.max(top, repTop(I, up));
+    const ax = norm(m.axis);
+    // the workpiece runs over the middle of the roller's length (not over the centroid of its parts: a
+    // sprocket or bearing at one end pulls that to the side)
+    let a0 = 1e30, a1 = -1e30; for (const I of ids) { a0 = Math.min(a0, repMin(I, ax)); a1 = Math.max(a1, repTop(I, ax)); }
+    c = add(c, scl(ax, (a0 + a1) / 2 - dot(c, ax)));
+    const p = add(sub(c, scl(up, dot(c, up))), scl(up, top));
+    const same = nodes.find(n => Math.abs(dot(n.ax, ax)) > 0.98 && Math.abs(n.top - top) < 40 &&
+      Math.hypot(...sub(sub(p, n.p), scl(n.ax, dot(sub(p, n.p), n.ax)))) < 40);
+    if (same) { same.ms.push(m);                          // several rollers on one axis line: middle of all of them
+      const sg = dot(same.ax, ax) > 0 ? 1 : -1, b0 = sg > 0 ? a0 : -a1, b1 = sg > 0 ? a1 : -a0;
+      same.a0 = Math.min(same.a0, b0); same.a1 = Math.max(same.a1, b1);
+      same.p = add(same.p, scl(same.ax, (same.a0 + same.a1) / 2 - dot(same.p, same.ax))); same.span = same.a1 - same.a0; }
+    else nodes.push({p, ax, top, ms: [m], a0, a1, span: a1 - a0});
+  }
+  if (nodes.length < 3) return null;
+  const dist = (a, b) => Math.hypot(...sub(a.p, b.p));
+  const okPair = (a, b) => { const d = sub(b.p, a.p), L = Math.hypot(...d);
+    return Math.abs(dot(a.ax, b.ax)) > 0.9 && Math.abs(a.top - b.top) < 80 && Math.abs(dot(d, a.ax)) < 0.45 * L; };
+  const nn = nodes.map(a => { let best = 1e30; for (const b of nodes) if (b !== a && okPair(a, b)) best = Math.min(best, dist(a, b)); return best; })
+    .filter(x => x < 1e29).sort((x, y) => x - y);
+  if (!nn.length) return null;
+  const pitch = nn[Math.floor(nn.length / 2)], reach = pitch * 2.3;
+  // connected runs of rollers
+  const comp = new Map(); let nc = 0;
+  for (const a of nodes) { if (comp.has(a)) continue; const q = [a]; comp.set(a, nc);
+    while (q.length) { const x = q.pop(); for (const b of nodes) if (!comp.has(b) && okPair(x, b) && dist(x, b) < reach) { comp.set(b, nc); q.push(b); } } nc++; }
+  const runs = [];
+  for (let k = 0; k < nc; k++) { const ns = nodes.filter(n => comp.get(n) === k); if (ns.length < 3) continue;
+    let c = [0,0,0]; for (const n of ns) c = add(c, n.p); c = scl(c, 1/ns.length);
+    let cur = ns.reduce((x, y) => Math.hypot(...sub(x.p, c)) > Math.hypot(...sub(y.p, c)) ? x : y);   // an end
+    const seq = [cur], left = new Set(ns); left.delete(cur);
+    while (left.size) { let nb = null, bd = 1e30; for (const b of left) { const d = dist(cur, b); if (d < bd) { bd = d; nb = b; } }
+      seq.push(nb); left.delete(nb); cur = nb; }
+    runs.push(seq); }
+  if (!runs.length) return null;
+  runs.sort((a, b) => b.length - a.length);
+  let path = runs.shift();
+  while (runs.length) {                                          // join the runs end to end (stations sit in the gaps)
+    let best = null;
+    runs.forEach((r, i) => { for (const [pe, front] of [[path[path.length-1], false], [path[0], true]])
+      for (const rev of [false, true]) { const re = rev ? r[r.length-1] : r[0]; const d = dist(pe, re);
+        if (!best || d < best.d) best = {d, i, front, rev}; } });
+    if (!best || best.d > 3500) break;
+    let r = runs.splice(best.i, 1)[0]; if (best.rev) r = r.slice().reverse();
+    path = best.front ? r.slice().reverse().concat(path) : path.concat(r);
+  }
+  // gaps between runs (a bend whose rollers were not recognised, or a station): follow a smooth curve that
+  // leaves one run and enters the next along their own directions
+  const out = [];
+  for (let i = 0; i < path.length; i++) {
+    out.push(path[i]);
+    if (i + 1 >= path.length) break;
+    const a = path[i], b = path[i+1], d = Math.hypot(...sub(b.p, a.p));
+    if (d < pitch * 2.5 || i < 1 || i + 2 >= path.length) continue;
+    const t0 = scl(norm(sub(a.p, path[i-1].p)), d), t1 = scl(norm(sub(path[i+2].p, b.p)), d);
+    for (let k = 1; k < 10; k++) { const u = k / 10, u2 = u*u, u3 = u2*u;
+      const h00 = 2*u3 - 3*u2 + 1, h10 = u3 - 2*u2 + u, h01 = -2*u3 + 3*u2, h11 = u3 - u2;
+      out.push({p: add(add(scl(a.p, h00), scl(t0, h10)), add(scl(b.p, h01), scl(t1, h11))), ms: [], ax: a.ax, top: a.top}); }
+  }
+  const spans = path.map(n => n.span).filter(x => x > 50).sort((x, y) => x - y);
+  return {nodes: out, pitch, span: spans.length ? spans[Math.floor(spans.length / 2)] : 0};
+}
+function repMin(I, up) {                                         // lowest point of a part along "up"
+  const R = D.reps[I.rep], M = I.M, V = R.V; let best = 1e30;
+  const ux = M[0]*up[0]+M[1]*up[1]+M[2]*up[2], uy = M[4]*up[0]+M[5]*up[1]+M[6]*up[2], uz = M[8]*up[0]+M[9]*up[1]+M[10]*up[2];
+  const off = M[12]*up[0]+M[13]*up[1]+M[14]*up[2];
+  for (let i = 0; i < V.length; i += 3) { const h = V[i]*ux + V[i+1]*uy + V[i+2]*uz; if (h < best) best = h; }
+  return best + off;
+}
+function boxMesh(parts) {                                        // parts: [[x0,y0,z0,x1,y1,z1]] in (along, up, across)
+  const V = [], F = [];
+  for (const [x0,y0,z0,x1,y1,z1] of parts) { const o = V.length / 3;
+    for (const z of [z0, z1]) for (const y of [y0, y1]) for (const x of [x0, x1]) V.push(x, y, z);
+    for (const q of [[0,1,3,2],[4,6,7,5],[0,4,5,1],[2,3,7,6],[0,2,6,4],[1,5,7,3]]) F.push(o+q[0],o+q[1],o+q[2], o+q[0],o+q[2],o+q[3]); }
+  return {V: new Float32Array(V), F: new Uint32Array(F)};
+}
+function workpieceMesh(type, A, B, H) {
+  if (type === "drum") { const V = [], F = [], n = 40, r = A / 2;
+    for (let i = 0; i < n; i++) { const t = i / n * 2 * Math.PI; V.push(r*Math.cos(t), 0, r*Math.sin(t), r*Math.cos(t), H, r*Math.sin(t)); }
+    V.push(0, 0, 0, 0, H, 0);
+    for (let i = 0; i < n; i++) { const j = (i + 1) % n; F.push(2*i, 2*i+1, 2*j+1, 2*i, 2*j+1, 2*j, 2*n, 2*j, 2*i, 2*n+1, 2*i+1, 2*j+1); }
+    return {V: new Float32Array(V), F: new Uint32Array(F)}; }
+  if (type === "box") return boxMesh([[-A/2, 0, -B/2, A/2, H, B/2]]);
+  const d = H * 0.3, w = B * 0.12;                               // pallet: deck on three runners
+  return boxMesh([[-A/2, H - d, -B/2, A/2, H, B/2], [-A/2, 0, -B/2, A/2, H - d, -B/2 + w],
+                  [-A/2, 0, -w/2, A/2, H - d, w/2], [-A/2, 0, B/2 - w, A/2, H - d, B/2]]);
+}
+function startSim(type, A, B, H, v, rev, pass2) {
+  const cp = conveyorPath(); if (!cp) return "找不到輸送滾筒（需要至少 3 個可自由轉動、軸線水平的滾筒）";
+  if (!lineMap) lineMap = buildLineMap();
+  const up = UP();
+  // pass 1 looks at the line as stored and decides which end is the infeed; "enter from the other end" then
+  // swaps that decision (pass2: true = reversed list)
+  let nodes = pass2 === true ? cp.nodes.slice().reverse() : cp.nodes;
+  const pts = nodes.map(n => n.p), cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i-1] + Math.hypot(...sub(pts[i], pts[i-1])));
+  const at = s_ => { s_ = Math.max(0, Math.min(cum[cum.length-1], s_)); let i = 1; while (i < cum.length - 1 && cum[i] < s_) i++;
+    const u = (s_ - cum[i-1]) / Math.max(cum[i] - cum[i-1], 1e-9); return add(pts[i-1], scl(sub(pts[i], pts[i-1]), u)); };
+  const proj = p => { let best = {d: 1e30, s: 0};
+    for (let i = 1; i < pts.length; i++) { const e = sub(pts[i], pts[i-1]), L2 = dot(e, e) || 1e-9;
+      const u = Math.max(0, Math.min(1, dot(sub(p, pts[i-1]), e) / L2)), q = add(pts[i-1], scl(e, u)), d = Math.hypot(...sub(p, q));
+      if (d < best.d) best = {d, s: cum[i-1] + u * Math.sqrt(L2)}; } return best; };
+  // stations: mechanisms that handle the workpiece, in the order the workpiece meets them
+  const st = [], used = new Set();
+  const centre = ids => { let c = [0,0,0], k = 0; for (const id of ids) { const I = D.byId.get(id); if (I) { c = add(c, I.c); k++; } } return k ? scl(c, 1/k) : null; };
+  // point under the workpiece, at its bottom.  T: where the station holds it when its cycle starts.  The
+  // drawing may show the station mid-stroke (a fork drawn raised and tilted with the drum on it); the seat
+  // is taken from the start of the cycle, not from the drawing.
+  const seat = (ids, T) => { const Is = ids.map(id => D.byId.get(id)).filter(Boolean); if (!Is.length) return null;
+    let c = [0,0,0], lo = 1e30;
+    for (const I of Is) { const J = T ? {rep: I.rep, M: M4.mul(T, I.M)} : I; lo = Math.min(lo, repMin(J, up));
+      const q = T ? [T[0]*I.c[0]+T[4]*I.c[1]+T[8]*I.c[2]+T[12], T[1]*I.c[0]+T[5]*I.c[1]+T[9]*I.c[2]+T[13], T[2]*I.c[0]+T[6]*I.c[1]+T[10]*I.c[2]+T[14]] : I.c;
+      c = add(c, q); }
+    c = scl(c, 1/Is.length);
+    return add(sub(c, scl(up, dot(c, up))), scl(up, lo)); };
+  for (const c of (D.cycles || [])) { if (!c.frames.length) continue;
+    const T0 = M4.fromPose(c.frames[0][c.groups.length]), p = seat(c.drum, T0); if (!p) continue; const q = proj(p); if (q.d > 2500) continue;
+    st.push({s: q.s, kind: "cyc", ref: c, dur: c.frames.length * (c.dt || 0.033) * 1000, name: "工作循環", seat: p, inv0: M4.rinv(T0)});
+    c.groups.flat().forEach(id => used.add(id)); }
+  for (const m of D.markers) {
+    if (!m.track || m.track.length < 2 || (m.kind === "R" && m.status === "free")) continue;
+    if (m.bodies.flat().some(id => used.has(id))) continue;
+    const pay = (m.payload || []).flatMap(p => p.ids);
+    if (m.seq && m.seq.role === "clamp") continue;
+    if (!pay.length && !(m.seq && m.seq.role === "lift")) continue;
+    const p = centre(pay.length ? pay : m.bodies.flat()); if (!p) continue; const q = proj(p); if (q.d > 2500) continue;
+    st.push({s: q.s, kind: "mk", ref: m, dur: 12000, name: m.parts, seat: pay.length ? seat(pay) : null}); }
+  st.sort((x, y) => x.s - y.s);
+  if (pass2 == null) {
+    // which end is the infeed?  A station that takes the workpiece off the conveyor (sets it down away from
+    // the rollers, e.g. a tipper) must come last; otherwise the stations sit in the second half of the line.
+    const xf = (M, c) => [M[0]*c[0]+M[4]*c[1]+M[8]*c[2]+M[12], M[1]*c[0]+M[5]*c[1]+M[9]*c[2]+M[13], M[2]*c[0]+M[6]*c[1]+M[10]*c[2]+M[14]];
+    const leaves = x => x.kind === "mk" && (x.ref.payload || []).some(p_ => { if (p_.release == null || !p_.rpose) return false;
+      const c = centre(p_.ids); return c && proj(xf(M4.fromPose(p_.rpose), c)).d > 900; });
+    const lv = st.filter(leaves), others = st.filter(x => !leaves(x));
+    const mean = a_ => a_.reduce((t_, x) => t_ + x.s, 0) / a_.length;
+    const len_ = cum[cum.length-1];
+    const wrong = !st.length ? false : lv.length && others.length ? mean(lv) < mean(others) : mean(st) < len_ / 2;
+    if (wrong !== !!rev) return startSim(type, A, B, H, v, rev, true);       // reversed list wanted
+  }
+  // the workpiece: no wider than the rollers it stands on (across the line: the drum's diameter, the
+  // pallet's / box's width B; a pallet is also turned so its shorter side lies across the line)
+  let warn = "";
+  if (type !== "drum" && B > A && cp.span && B > cp.span) { const t_ = A; A = B; B = t_; }
+  const across = type === "drum" ? A : B;
+  if (cp.span > 50 && across > cp.span) {
+    warn = `（工件寬 ${Math.round(across)} mm 大於滾筒長 ${Math.round(cp.span)} mm，已縮成 ${Math.round(cp.span)} mm）`;
+    if (type === "drum") A = cp.span; else B = cp.span; }
+  // the workpiece: built along the first travel direction, standing on the rollers
+  const dir0 = norm(sub(pts[Math.min(1, pts.length-1)], pts[0])), side = cross(dir0, up);
+  const mesh = workpieceMesh(type, A, B, H);
+  if (sim && sim.rep != null) { D.reps[sim.rep] = Object.assign(D.reps[sim.rep], mesh); main.vao[sim.rep] = null; }
+  const rep = sim && sim.rep != null ? sim.rep : D.reps.push(mesh) - 1;
+  
+  const half = (type === "drum" ? A : A) / 2;
+  const len = cum[cum.length-1];
+  const tan = s_ => { let t = sub(at(Math.min(len, s_ + 60)), at(Math.max(0, s_ - 60))); t = sub(t, scl(up, dot(t, up)));
+    return Math.hypot(...t) > 1e-6 ? norm(t) : dir0; };
+  // upright on the conveyor at p, facing along the line
+  // On a sloping stretch it leans with the rollers it stands on (slope taken over its own footprint), so
+  // its bottom stays flat on the conveyor instead of cutting through it.
+  const place = (p, s_) => { const d = s_ == null ? dir0 : tan(s_), sd = cross(d, up);
+    let f = d, n = up;
+    if (s_ != null) { const a = at(Math.max(0, s_ - half)), b = at(Math.min(len, s_ + half)), run = Math.abs(dot(sub(b, a), d));
+      if (run > 1) { const sl = Math.max(-0.7, Math.min(0.7, dot(sub(b, a), up) / run));        // rise over run, at most ~35 deg
+        f = norm(add(d, scl(up, sl))); n = cross(sd, f); } }
+    return new Float32Array([f[0],f[1],f[2],0, n[0],n[1],n[2],0, sd[0],sd[1],sd[2],0, p[0],p[1],p[2],1]); };
+  // sideways place across the rollers.  Each station holds the workpiece where the drawing has it (often
+  // against a stop plate, not in the middle of the rollers).  The workpiece moves over to that place on the
+  // way in (over the last ~0.9 m before the station) and keeps it until it nears the next station, so it is
+  // never shifted sideways at a station, and after being set down it stays where it was put.
+  // (the workpiece keeps its line on the conveyor: it is not moved sideways towards a station; if a
+  // station does not meet it there, that shows as a problem)
+  for (const x of st) x.lat = [0,0,0];
+  const lat = s_ => { let prev = [0,0,0], prevS = 0;
+    for (const x of st) { if (s_ <= x.s) { const R = Math.max(100, Math.min(900, (x.s - prevS) * 0.8));
+        const u = Math.max(0, Math.min(1, 1 - (x.s - s_) / R)), e = u * u * (3 - 2 * u); return add(scl(prev, 1 - e), scl(x.lat, e)); }
+      prev = x.lat; prevS = x.s; }
+    return prev; };
+  const atl = s_ => add(at(s_), lat(s_));
+  // ---- what can stop the workpiece on its way: every part near the line except the conveyor rollers,
+  // the stations' moving parts (they handle it) and the drawn workpieces.  Their surfaces become points
+  // (about 20 mm apart) in a 100 mm grid; the workpiece is blocked when such points lie inside it.
+  const skip = new Set();
+  for (const n of nodes) for (const m of n.ms) m.bodies.flat().forEach(id => skip.add(id));
+  // a station's own parts are obstacles too, except while it works on the workpiece (then it holds it):
+  // a tipper's cradle standing in the way after it has set the workpiece down must stop it
+  const stIds = new Map();
+  // (only its moving parts: its frame and anything bolted to it sticking into the path still stop the workpiece)
+  for (const x of st) { const ids_ = new Set(x.kind === "cyc" ? x.ref.groups.filter((g, gi) => gi !== x.ref.ground).flat() : x.ref.bodies.flat());
+    stIds.set(x, ids_);
+    if (x.kind === "cyc") x.ref.drum.forEach(id => skip.add(id));
+    else (x.ref.payload || []).forEach(p_ => p_.ids.forEach(id => skip.add(id))); }
+  const wpn = new Set(((D.fix || {}).workpieces) || []);
+  // a station's parts stand where its cycle starts and ends (the drawing may show it mid-stroke)
+  const rest = new Map();
+  for (const x of st) if (x.kind === "cyc") x.ref.groups.forEach((ids, gi) => { const P = M4.fromPose(x.ref.frames[0][gi]); ids.forEach(id => rest.set(id, P)); });
+  const probe = []; for (let q = 0; q <= len; q += 200) probe.push(at(q));
+  const GC = 100, grid = new Map();
+  for (const I of D.instances) {
+    if (skip.has(I.id) || wpn.has(I.name) || hidden.has(I.id)) continue;
+    if (!probe.some(q => Math.hypot(...sub(q, I.c)) < I.r + 1500)) continue;
+    const R_ = D.reps[I.rep], V = R_.V, F = R_.F, M = rest.has(I.id) ? M4.mul(rest.get(I.id), I.M) : I.M;
+    const P = i => [M[0]*V[i]+M[4]*V[i+1]+M[8]*V[i+2]+M[12], M[1]*V[i]+M[5]*V[i+1]+M[9]*V[i+2]+M[13], M[2]*V[i]+M[6]*V[i+1]+M[10]*V[i+2]+M[14]];
+    for (let k = 0; k < F.length; k += 3) {
+      const a = P(F[k]*3), b = P(F[k+1]*3), c = P(F[k+2]*3);
+      const n_ = Math.max(1, Math.ceil(Math.max(Math.hypot(...sub(b, a)), Math.hypot(...sub(c, a)), Math.hypot(...sub(c, b))) / 20));
+      for (let i = 0; i <= n_; i++) for (let j = 0; j <= n_ - i; j++) {
+        const u = i / n_, w = j / n_, q = add(a, add(scl(sub(b, a), u), scl(sub(c, a), w)));
+        const key = Math.floor(q[0]/GC) + "," + Math.floor(q[1]/GC) + "," + Math.floor(q[2]/GC);
+        let cell = grid.get(key); if (!cell) grid.set(key, cell = []); cell.push(q[0], q[1], q[2], I.id); } } }
+  const halfW = (type === "drum" ? A : B) / 2;
+  const blockers = (W, ign) => {     // parts with surface points inside the workpiece at pose W
+    const ex = Math.max(A, B || 0, H), lo = [W[12]-ex, W[13]-ex, W[14]-ex], hi = [W[12]+ex, W[13]+ex, W[14]+ex];
+    const ids = new Map();
+    for (let gx = Math.floor(lo[0]/GC); gx <= Math.floor(hi[0]/GC); gx++)
+      for (let gy = Math.floor(lo[1]/GC); gy <= Math.floor(hi[1]/GC); gy++)
+        for (let gz = Math.floor(lo[2]/GC); gz <= Math.floor(hi[2]/GC); gz++) {
+          const cell = grid.get(gx + "," + gy + "," + gz); if (!cell) continue;
+          for (let i = 0; i < cell.length; i += 4) {
+            const d = [cell[i]-W[12], cell[i+1]-W[13], cell[i+2]-W[14]];
+            const x = d[0]*W[0]+d[1]*W[1]+d[2]*W[2], y = d[0]*W[4]+d[1]*W[5]+d[2]*W[6], z = d[0]*W[8]+d[1]*W[9]+d[2]*W[10];
+            // lower than 15 mm above its bottom: roller tops, a fork's edge a few mm higher -- it rides over those
+            if (y < 15 || y > H - 4) continue;
+            const inside = type === "drum" ? Math.hypot(x, z) < A / 2 - 4 : Math.abs(x) < A / 2 - 4 && Math.abs(z) < halfW - 4;
+            if (inside && !(ign && ign.has(cell[i+3]))) { const e = ids.get(cell[i+3]) || [0, 0]; e[0]++; e[1] = Math.max(e[1], y); ids.set(cell[i+3], e); } } }
+    // a hit higher than 25 mm blocks it; 15-25 mm is a step it may or may not get over (reported, not stopped)
+    const hits = [...ids].filter(([_, e]) => e[0] >= 3);
+    const block = hits.filter(([_, e]) => e[1] >= 25).map(([id]) => id);
+    block.steps = hits.filter(([_, e]) => e[1] < 25).map(([id, e]) => [id, Math.round(e[1])]);
+    return block; };
+  // rollers that carry it: centre of mass must lie between two rollers under its footprint
+  const rollS = []; nodes.forEach((n, i) => { if (n.ms.length) rollS.push(cum[i]); });
+  const edge = Math.max(15, half * 0.05);
+  // spacing of the carrying rollers around s (for the "large gap" note)
+  const gapAt = s_ => { let b_ = -1e9, a_ = 1e9; for (const r of rollS) { if (r <= s_ && r > b_) b_ = r; if (r > s_ && r < a_) a_ = r; } return [b_, a_]; };
+  const unsupported = (s_, W_) => {
+    if (s_ < half + 1 || s_ > len - half - 1 || /nogap/.test(location.hash)) return false;      // nogap: testing only
+    // (a station holds it only while it runs its cycle; rolling in or out past it, it needs rollers)
+    // the outermost rim of its bottom does not carry it (a drum's chime, rounded edges): a roller has to be
+    // at least 5 % (15 mm or more) inside the edge
+    const reach = half - edge;
+    let back = false, ahead = false;
+    for (const r of rollS) { if (r <= s_ + 1 && r >= s_ - reach) back = true; if (r >= s_ - 1 && r <= s_ + reach) ahead = true; }
+    if (back && ahead) return false;
+    return !restsOn(W_ || place(atl(s_), s_), s_, back, ahead); };
+  // anything fixed at roller-top height under its footprint carries it as well (a plate, rollers that are not
+  // free to turn, a station's cradle in its rest position): a gap is only a gap when nothing is there
+  const restsOn = (W, s_, back, ahead) => {
+    const t = sub(at(Math.min(len, s_ + 5)), at(Math.max(0, s_ - 5))), tn = Math.hypot(...t) || 1;
+    const tl = [(t[0]*W[0]+t[1]*W[1]+t[2]*W[2]) / tn, (t[0]*W[8]+t[1]*W[9]+t[2]*W[10]) / tn];
+    const ex = Math.max(A, B || 0, H), lo = [W[12]-ex, W[13]-ex, W[14]-ex], hi = [W[12]+ex, W[13]+ex, W[14]+ex];
+    const r0 = Math.min(40, half * 0.15);
+    for (let gx = Math.floor(lo[0]/GC); gx <= Math.floor(hi[0]/GC) && !(back && ahead); gx++)
+      for (let gy = Math.floor(lo[1]/GC); gy <= Math.floor(hi[1]/GC); gy++)
+        for (let gz = Math.floor(lo[2]/GC); gz <= Math.floor(hi[2]/GC); gz++) {
+          const cell = grid.get(gx + "," + gy + "," + gz); if (!cell) continue;
+          for (let i = 0; i < cell.length; i += 4) {
+            const d = [cell[i]-W[12], cell[i+1]-W[13], cell[i+2]-W[14]];
+            const x = d[0]*W[0]+d[1]*W[1]+d[2]*W[2], y = d[0]*W[4]+d[1]*W[5]+d[2]*W[6], z = d[0]*W[8]+d[1]*W[9]+d[2]*W[10];
+            if (y < -8 || y >= 15) continue;
+            const inside = type === "drum" ? Math.hypot(x, z) < A / 2 - edge : Math.abs(x) < A / 2 - edge && Math.abs(z) < halfW - edge;
+            if (!inside) continue;
+            const a = x * tl[0] + z * tl[1];
+            if (a < -r0) back = true; if (a > r0) ahead = true; } }
+    return back && ahead; };
+  const lowest = W => { let lo = 1e30; const V = mesh.V;
+    for (let i = 0; i < V.length; i += 3) { const x = W[0]*V[i]+W[4]*V[i+1]+W[8]*V[i+2]+W[12], y = W[1]*V[i]+W[5]*V[i+1]+W[9]*V[i+2]+W[13],
+      z = W[2]*V[i]+W[6]*V[i+1]+W[10]*V[i+2]+W[14]; const h = x*up[0]+y*up[1]+z*up[2]; if (h < lo) lo = h; } return lo; };
+  // gravity while it is on the conveyor: whatever its attitude, its lowest point rests on the roller tops
+  const settle = (W, s_) => { const M = W.slice(), dz = dot(at(s_), up) - lowest(M); M[12] += up[0]*dz; M[13] += up[1]*dz; M[14] += up[2]*dz; return M; };
+  sim = {rep, at, atl, cum, len, nodes, st, v, half, pitch: cp.pitch, place, proj, settle, up, H, warn, off: [0,0,0], blockers, unsupported, restsOn, gapAt, gaps: new Set(), alarm: null, stIds, steps: new Map(), note: "", noteT: 0,
+         s: half, s0: half, rot: null, W0: place(atl(half), half), W: place(atl(half), half), cur: null, mt: new Map(), ct: new Map(), active: new Set(), lap: 0};
+  for (const x of st) { x.done = false; x.t = 0; }
+  return null;
+}
+function latchPay(m, fr, cur) {                                  // how a station moves the workpiece (pick up, carry, set down)
+  const p = (m.payload || []).find(q => Math.sign(fr[0]) === q.dir) || (cur.lastPay && Math.abs(fr[0]) < 1e-9 ? cur.lastPay : null);
+  if (!p) return cur.rel || null;
+  cur.lastPay = p;
+  if (cur.rel) return cur.rel;
+  const s_ = Math.abs(fr[0]);
+  if (p.pickup != null && s_ < Math.abs(p.pickup)) return null;
+  if (p.release != null && s_ > Math.abs(p.release)) { cur.rel = M4.fromPose(p.rpose); return cur.rel; }
+  const Bm = M4.fromPose(fr[p.body+1]); return p.pinv ? M4.mul(Bm, M4.fromPose(p.pinv)) : Bm;
+}
+function simRestart(S) { S.alarm = null; S.lap++; S.s = S.half; S.s0 = S.half; S.rot = null; S.gone = 0; S.off = [0,0,0]; S.W0 = S.place(S.atl(S.half), S.half); S.W = S.W0;
+  S.mt.clear(); S.ct.clear(); for (const x of S.st) { x.done = false; x.t = 0; } }
+function simStatus() { const S = sim, el = document.getElementById("simstat");
+  el.style.background = S.alarm ? "#dc2626" : S.noteT > 0 ? "#f59e0b" : ""; el.style.color = S.alarm || S.noteT > 0 ? "#fff" : "";
+  if (S.alarm) { el.textContent = "⚠ " + S.alarm.msg + "（按「停止模擬」後可重新開始）"; return; }
+  if (S.noteT > 0) { el.textContent = "⚠ " + S.note; return; }
+  el.textContent = S.gone > 0 ? "工件已離開輸送線，稍後放入下一個" : S.cur ? `工站動作中：${String(S.cur.name).slice(0, 28)}（${(S.cur.t/1000).toFixed(1)} / ${(S.cur.dur/1000).toFixed(1)} 秒）`
+    : `輸送中：${(S.s/1000).toFixed(2)} / ${(S.len/1000).toFixed(2)} m　工站 ${S.st.filter(x => x.done).length}/${S.st.length}${S.warn || ""}`; }
+function stepSim(dt) {
+  const S = sim; S.active.clear();
+  if (S.gone > 0) { S.gone -= dt; if (S.gone <= 0) simRestart(S); return simStatus(); }
+  if (S.cur) { const c = S.cur; c.t = Math.min(c.t + dt, c.dur); let Dm = null;
+    if (c.kind === "cyc") { S.ct.set(c.ref, c.t); S.active.add(c.ref);
+      const n = c.ref.frames.length, f = Math.min(n - 1, Math.floor(c.t / 1000 / (c.ref.dt || 0.033)));
+      Dm = M4.mul(M4.fromPose(c.ref.frames[f][c.ref.groups.length]), c.inv0); }      // motion since the cycle started
+    else { const m = c.ref; S.mt.set(m, c.t); S.active.add(m);
+      for (const k of D.markers) if (k.parent && k.parent.m === m || (m.seq && k.seq && k !== m && k.parent && k.parent.m === m)) { S.mt.set(k, c.t); S.active.add(k); }
+      Dm = latchPay(m, m.track[lineFrame(m, c.t)], c); }
+    // slide gently onto the place the station expects it (instead of jumping there), then follow the station
+    const u = Math.min(1, c.t / 600), e = u * u * (3 - 2 * u), Wc = c.W.slice();
+    Wc[12] += c.d[0] * e; Wc[13] += c.d[1] * e; Wc[14] += c.d[2] * e;
+    // across the line it stays where it came in, until the station tips it: then it slides over (gravity)
+    // against the station's support, the way the station's own simulation had it, and stays against it
+    if (c.g && Dm) { const ang = Math.acos(Math.max(-1, Math.min(1, (Dm[0] + Dm[5] + Dm[10] - 1) / 2)));
+      c.hmax = Math.max(c.hmax || 0, Math.min(1, ang / 0.12)); const e2 = c.hmax * c.hmax * (3 - 2 * c.hmax);
+      Wc[12] += c.g[0] * e2; Wc[13] += c.g[1] * e2; Wc[14] += c.g[2] * e2; }
+    S.W = Dm ? M4.mul(Dm, Wc) : Wc;
+    if (c.t >= c.dur) { c.done = true; S.cur = null;
+      if (c.kind === "cyc") S.ct.set(c.ref, 0); else { S.mt.set(c.ref, 0); for (const k of D.markers) if (k.parent && k.parent.m === c.ref) S.mt.set(k, 0); }
+      // back on the conveyor: where the station left it, lowest point on the rollers.  If the station only
+      // lifted / tilted it and brought it back it stands upright again; if it was turned over it stays so.
+      const W = S.W, ctr = [W[4]*S.H/2 + W[12], W[5]*S.H/2 + W[13], W[6]*S.H/2 + W[14]];
+      const q = S.proj(ctr);
+      if (q.d > Math.max(900, 1.5 * S.half)) {                 // set down off the conveyor: it cannot go on
+        S.alarm = {msg: `工件被「${String(c.name).slice(0, 16)}」放到輸送線外，無法繼續輸送`, ids: []}; return simStatus(); }
+      // it stays exactly where the station put it (S.off: how far across the rollers the station moved it)
+      // and travels straight on from there
+      S.s = Math.max(0, Math.min(q.s, S.len - S.half)); S.s0 = S.s;
+      const d = sub(ctr, S.atl(S.s)); S.off = sub(d, scl(S.up, dot(d, S.up)));
+      const tilt = Math.acos(Math.max(-1, Math.min(1, W[4]*S.up[0] + W[5]*S.up[1] + W[6]*S.up[2])));
+      if (tilt < 0.6) { S.rot = null; S.W0 = S.place(S.atl(S.s), S.s); }
+      else { const M = W.slice(); M[12] -= S.off[0]; M[13] -= S.off[1]; M[14] -= S.off[2]; S.rot = S.settle(M, S.s); S.W0 = S.rot; }
+      S.W = S.W0.slice(); S.W[12] += S.off[0]; S.W[13] += S.off[1]; S.W[14] += S.off[2]; }
+  } else {
+    if (S.alarm) return simStatus();
+    const ds = S.v * dt / 1000; S.s += ds; S.noteT -= dt;
+    const nx = S.st.find(x => !x.done);
+    if (nx && S.s >= nx.s) { S.s = nx.s; S.cur = nx; nx.t = 0; nx.rel = null; nx.lastPay = null; }
+    if (S.rot) { const d = sub(S.atl(S.s), S.atl(S.s0)); const M = S.W0.slice(); M[12] += d[0]; M[13] += d[1]; M[14] += d[2]; S.W = S.settle(M, S.s); }
+    else S.W = S.place(S.atl(S.s), S.s);
+    // where the station set it down, across the rollers, it stays: rollers carry it straight on
+    if (Math.hypot(...S.off) > 0.01) { S.W = S.W.slice(); S.W[12] += S.off[0]; S.W[13] += S.off[1]; S.W[14] += S.off[2]; }
+    if (S.cur) {                                                 // where the station expects it: reached by sliding (c.d)
+      const c = S.cur;
+      c.W = S.W; c.d = [0,0,0]; c.g = null; c.hmax = 0;
+      if (c.kind === "cyc" && !S.rot) {                          // how far across the line the station's drum was drawn
+        const ids = c.ref.drum.map(id => D.byId.get(id)).filter(Boolean);
+        if (ids.length) { const F0 = M4.fromPose(c.ref.frames[0][c.ref.groups.length]);
+          const c0 = scl(ids.reduce((a, I) => add(a, I.c), [0,0,0]), 1 / ids.length);
+          const cw = [F0[0]*c0[0]+F0[4]*c0[1]+F0[8]*c0[2]+F0[12], F0[1]*c0[0]+F0[5]*c0[1]+F0[9]*c0[2]+F0[13], F0[2]*c0[0]+F0[6]*c0[1]+F0[10]*c0[2]+F0[14]];
+          const cur = add([S.W[12], S.W[13], S.W[14]], scl(S.up, S.H / 2));
+          const t0 = norm(sub(S.at(Math.min(S.len, S.s + 60)), S.at(Math.max(0, S.s - 60)))), d0 = sub(cw, cur);
+          const g = sub(sub(d0, scl(t0, dot(d0, t0))), scl(S.up, dot(d0, S.up)));
+          if (Math.hypot(...g) < 600) c.g = g; } }
+      if (c.seat && !S.rot) { const p = [S.W[12], S.W[13], S.W[14]], d = sub(c.seat, p);
+        // along the line only: the workpiece stays in the middle of the rollers (guides keep it there) and
+        // the station works on it where it stands; height stays on the rollers
+        const t_ = norm(sub(S.at(Math.min(S.len, S.s + 60)), S.at(Math.max(0, S.s - 60))));
+        c.d = scl(t_, dot(d, t_));
+        if (Math.hypot(...c.d) > 400) c.d = [0,0,0]; } }
+    // blocked by a part on its way, or falling into a gap between rollers: stop and show it (red)
+    if (!S.cur) {
+      // the station just left still has the workpiece in its seat: its parts count once it has moved on
+      // past them (1/3 of the workpiece), then they can block it like anything else
+      const ign = new Set();
+      for (const x of S.st) if (x.done && Math.abs(S.s - x.s) < S.half * 0.35) S.stIds.get(x).forEach(id => ign.add(id));
+      const nx_ = S.st.find(x => !x.done);
+      if (nx_ && nx_.s - S.s < S.half * 1.2) S.stIds.get(nx_).forEach(id => ign.add(id));   // entering the next station
+      const b = S.blockers(S.W, ign);
+      for (const [id, h] of b.steps) if (!S.steps.has(id)) {
+        S.steps.set(id, h); S.note = `注意：經過「${(D.byId.get(id) || {}).name}」時底部有約 ${h} mm 高低差（${(S.s/1000).toFixed(2)} m），可能卡住`; S.noteT = 4000; }
+      if (b.length) { S.s -= ds; S.alarm = {msg: `工件被「${b.map(id => (D.byId.get(id) || {}).name).filter(Boolean).slice(0, 2).join("、")}」擋住（${(S.s/1000).toFixed(2)} m）`, ids: b};
+        if (!S.rot) { S.W = S.place(S.atl(S.s), S.s).slice(); S.W[12] += S.off[0]; S.W[13] += S.off[1]; S.W[14] += S.off[2]; }
+        return simStatus(); }
+      if (!S.rot) { const [g0, g1] = S.gapAt(S.s); const g = g1 - g0;
+        if (g < 1e8 && g > 2.2 * S.pitch && !S.gaps.has(g0)) { S.gaps.add(g0);
+          const other = S.restsOn(S.W, S.s, false, false);
+          S.note = `注意：${(g0/1000).toFixed(2)} m 處自由滾筒間距 ${Math.round(g)} mm（一般 ${Math.round(S.pitch)} mm）` +
+            (other ? "，中間由其他固定件／輪子承托" : `，底面 ${Math.round(2*S.half)} mm 的工件勉強跨過`); S.noteT = 4000; } }
+      if (!S.rot && S.unsupported(S.s, S.W)) {
+        const M = S.W.slice(), f = [M[0], M[1], M[2]], c_ = Math.cos(0.35), s2 = Math.sin(0.35);
+        // tip forward into the gap (about 20 deg) and drop: it would not get across
+        const n_ = [M[4], M[5], M[6]], f2 = add(scl(f, c_), scl(n_, -s2)), n2 = add(scl(n_, c_), scl(f, s2));
+        M[0]=f2[0]; M[1]=f2[1]; M[2]=f2[2]; M[4]=n2[0]; M[5]=n2[1]; M[6]=n2[2];
+        M[12] -= S.up[0]*60; M[13] -= S.up[1]*60; M[14] -= S.up[2]*60; S.W = M;
+        S.alarm = {msg: `滾筒間隙太大：工件在 ${(S.s/1000).toFixed(2)} m 處重心落在空隙上，會傾倒／卡住`, ids: []}; return simStatus(); }
+    }
+    // only the rollers under the workpiece turn
+    for (let i = 0; i < S.nodes.length; i++) { const sn = S.cum[i];
+      if (Math.abs(sn - S.s) <= S.half + S.pitch * 0.6) for (const m of S.nodes[i].ms) { S.mt.set(m, (S.mt.get(m) || 0) + dt * S.v / 300); S.active.add(m); } }
+    // the end of the rollers with nothing that stops or takes the workpiece: it would run off
+    if (S.s >= S.len - S.half) { S.s = S.len - S.half;
+      S.alarm = {msg: "工件到達輸送線末端：那裡沒有擋停或接收的機構，會從末端掉落", ids: []}; }
+  }
+  simStatus();
+}
+function stopSim() { sim = null; document.getElementById("simstat").style.display = "none";
+  const b = document.getElementById("simplay"); b.textContent = "▶ 模擬產線運作"; b.style.background = "#059669";
+  document.getElementById("linespdwrap").style.display = linePlay ? "flex" : "none"; document.getElementById("markers").style.opacity = linePlay ? 0.35 : 1; frameMain(); }
+// ---------------------------------------------------------------- deleting wrongly detected parts (remembered per job)
+let hidden = new Set();
+async function loadHidden() {
+  try { const r = await fetch("../ui.json?" + Date.now()); if (r.ok) { hidden = new Set((await r.json()).hidden || []); return; } } catch (e) {}
+  try { hidden = new Set(JSON.parse(localStorage.getItem("kinesim-hidden:" + D.title) || "[]")); } catch (e) {}
+}
+function saveHidden() {
+  const body = JSON.stringify({hidden: [...hidden]});
+  fetch("../ui", {method: "POST", body}).catch(() => {});
+  try { localStorage.setItem("kinesim-hidden:" + D.title, JSON.stringify([...hidden])); } catch (e) {}
+}
+function applyHidden() {
+  if (!D.allMarkers) D.allMarkers = D.markers;
+  D.markers = D.allMarkers.filter(m => !hidden.has(m.id));
+  mkEls.forEach(e => e.remove()); mkEls = []; lineMap = null;
+  buildChips(); buildList(); frameMain();
+  let r = document.getElementById("restore");
+  if (!r) { r = document.createElement("div"); r.id = "restore"; r.style.cssText = "padding:8px 12px;font-size:13px;color:#556";
+    document.getElementById("side").appendChild(r); }
+  r.innerHTML = hidden.size ? `已刪除 ${hidden.size} 個部件 · <a href="#" id="restoreAll">全部還原</a>` : "";
+  const ra = document.getElementById("restoreAll"); if (ra) ra.onclick = e => { e.preventDefault(); hidden.clear(); saveHidden(); applyHidden(); };
+}
+
+// ---------------------------------------------------------------- corrections (re-run recognition with the user's choices)
+function buildFix() {
+  const fx = D.fix || {cands: [], workpieces: [], overrides: {}}, box = document.getElementById("fixc");
+  const on = new Set(fx.cands.filter(c => c.on).map(c => c.key));
+  const esc = t => String(t).replace(/[&<>"]/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[ch]));
+  const draw = () => { const q = document.getElementById("fixq").value.trim().toLowerCase();
+    const rows = fx.cands.filter(c => !q || (c.parts + c.base + c.screw).toLowerCase().includes(q)).slice(0, 80);
+    box.innerHTML = rows.length ? rows.map(c => `<label style="display:flex;gap:6px;padding:3px 0;align-items:flex-start"><input type="checkbox" data-k="${esc(c.key)}" ${on.has(c.key) ? "checked" : ""}>
+      <span>${esc(c.parts || "?")} <span style="color:#889">↔ ${esc(c.base)}（${esc(c.screw)}）</span></span></label>`).join("")
+      : `<div style="color:#889;padding:4px">${fx.cands.length ? "沒有符合的項目" : "這個檔案沒有單螺絲連接的候選"}</div>`;
+    box.querySelectorAll("input").forEach(e => e.onchange = () => { e.checked ? on.add(e.dataset.k) : on.delete(e.dataset.k); show(e.dataset.k, true); });
+    box.querySelectorAll("label").forEach(l => { const k = l.querySelector("input").dataset.k;
+      l.onmouseenter = () => show(k, false); l.onmouseleave = () => { fixHot = new Set(); frameMain(); }; }); };
+  // the ticked candidates stay purple in the 3D view; the one pointed at / just ticked is pink and the
+  // camera turns to it, so it is clear which parts a line of the list means
+  const byKey = new Map(fx.cands.map(c => [c.key, c]));
+  const show = (k, fly) => { const c = byKey.get(k);
+    fixOn = new Set([...on].flatMap(k_ => (byKey.get(k_) || {}).ids || []));
+    fixHot = new Set(c && c.ids ? c.ids : []);
+    if (fly && fixHot.size) { let lo = [1e30,1e30,1e30], hi = [-1e30,-1e30,-1e30];
+      for (const id of fixHot) { const I = D.byId.get(id); if (!I) continue;
+        for (let q = 0; q < 3; q++) { lo[q] = Math.min(lo[q], I.c[q] - I.r); hi[q] = Math.max(hi[q], I.c[q] + I.r); } }
+      if (lo[0] < 1e29) { main.cam.target = scl(add(lo, hi), 0.5); main.cam.dist = Math.max(Math.hypot(...sub(hi, lo)) * 2.5, 300); } }
+    frameMain(); };
+  fixOn = new Set([...on].flatMap(k_ => (byKey.get(k_) || {}).ids || []));
+  document.getElementById("fixq").oninput = draw; draw();
+  const ov = fx.overrides || {};
+  const minus = new Set(ov.not_workpiece || []);
+  const auto = (fx.workpieces || []).filter(n => !minus.has(n));
+  document.getElementById("fixw").value = [...new Set([...auto, ...(ov.workpiece || [])])].join("、");
+  document.getElementById("fixgo").onclick = async () => {
+    const want = document.getElementById("fixw").value.split(/[,，、]/).map(x => x.trim()).filter(Boolean);
+    const body = {pivot_on: [...on], workpiece: want, not_workpiece: (fx.workpieces || []).filter(n => !want.includes(n))};
+    const msg = document.getElementById("fixmsg"); msg.textContent = "送出中…";
+    try { const r = await fetch("../reanalyze", {method: "POST", body: JSON.stringify(body)}); const j = await r.json();
+      if (j.ok) location.href = "../"; else msg.textContent = j.error || "無法重新分析"; }
+    catch (e) { msg.textContent = "這個功能需要在 KineSim 程式裡開啟（分享的預覽頁不能重新分析）"; } };
+}
+
+// ---------------------------------------------------------------- motion pop-up
+let cur = null, playing = true, phase = 0;
+let popT = 0, popSpeed = 1, lineT = 0, lineSpeed = 1, lastNow = 0;     // virtual clocks (ms) scaled by the speed sliders
+const BASE_RPM = 10, SPIN_MS = 2 * 60000 / BASE_RPM;                   // a free rotation track spans two turns
+const isSpin = m => m.kind === "R" && m.status === "free";
+function showSpeed() {
+  const spin = cur && isSpin(cur);
+  document.getElementById("spdlab").textContent = spin ? "轉速" : "速度";
+  document.getElementById("spdval").textContent = spin ? `${(BASE_RPM * popSpeed).toFixed(popSpeed < 1 ? 1 : 0)} rpm` : `×${popSpeed.toFixed(2).replace(/0$/, "")}`;
+}
+function openMarker(m) {
+  cur = m; document.getElementById("modal").classList.add("on");
+  const b = document.getElementById("mbadge"); b.style.background = m.color; b.textContent = m.status_text;
+  document.getElementById("mtitle").textContent = m.parts;
+  const u = m.kind === "R" ? "°" : " mm";
+  const rng = m.track.length ? `${m.track[0][0].toFixed(1)} ～ ${m.track[m.track.length-1][0].toFixed(1)}${u}` : "-";
+  document.getElementById("minfo").innerHTML =
+    `<b>運動型式</b>${m.driver}<b>評估範圍</b>${m.tested}<b>可動範圍（無干涉）</b>${rng}` +
+    `<b>結果</b>${m.note}` + (m.with ? `<b>碰到的零件</b>${m.with}` : "") +
+    (m.reused ? `<b>備註</b>與其他相同配置的部件共用評估結果` : "") +
+    (m.initial && m.initial.length ? `<b>CAD 初始穿插（已排除）</b>${m.initial.map(x=>x.join(" × ")).join("<br>")}` : "");
+  if (!pop) { pop = new Renderer(document.getElementById("gl2"), D); pop.setUp(D.up || [0,1,0]); }
+  // camera around the moving parts
+  const ids = new Set(m.bodies.flat()); let lo=[1e30,1e30,1e30], hi=[-1e30,-1e30,-1e30];
+  for (const id of ids) { const I = D.byId.get(id); if (!I) continue; for (let k=0;k<3;k++){lo[k]=Math.min(lo[k],I.c[k]-I.r);hi[k]=Math.max(hi[k],I.c[k]+I.r);} }
+  const R = Math.hypot(...sub(hi,lo)) * 0.5, c = scl(add(lo,hi),0.5);
+  m._pay = new Set((m.payload||[]).flatMap(p => p.ids));
+  if (!lineMap) lineMap = buildLineMap();
+  m._kids = [];                                    // instances of mechanisms mounted on this one's bodies
+  for (const k of D.markers) if (k.parent && k.parent.m === m) k.bodies.forEach(ids => ids.forEach(id => {
+    const a = lineMap.get(id); if (a && a.m === k) m._kids.push({id, bi: k.parent.bi}); }));
+  const kidIds = new Set(m._kids.map(x => x.id));
+  m._near = D.instances.filter(I => !ids.has(I.id) && !m._pay.has(I.id) && !kidIds.has(I.id) && Math.hypot(...sub(I.c, c)) < R*1.6 + I.r && I.r < R*6);
+  pop.cam.target = c; pop.cam.dist = Math.max(R*2.6, 150);
+  // look from the side where the moving parts are (static mass behind them)
+  let cs = [0,0,0], w = 0;
+  for (const I of m._near) { const k = I.r*I.r; cs = add(cs, scl(I.c, k)); w += k; }
+  if (w > 0) { const v = norm(sub(c, scl(cs, 1/w)));
+    if (Math.hypot(...v) > 0.5) { pop.cam.yaw = Math.atan2(v[0], v[2]) + 0.35; pop.cam.pitch = Math.max(-1.2, Math.min(1.2, Math.asin(v[1]) + 0.25)); } }
+  else { pop.cam.yaw = main.cam.yaw; pop.cam.pitch = main.cam.pitch; }
+  playing = true; document.getElementById("play").textContent = "暫停"; popT = 0; phase = 0; showSpeed();
+  // nothing drives it: it waits where it is drawn, and the slider is the hand that pushes it
+  let hint = document.getElementById("handhint");
+  if (!hint) { hint = document.createElement("div"); hint.id = "handhint";
+    hint.style.cssText = "font-size:12.5px;color:#7c2d12;background:#ffedd5;border-radius:6px;padding:4px 8px;margin:0 0 6px";
+    document.getElementById("mctl").before(hint); }
+  hint.style.display = m.powered === false ? "block" : "none";
+  hint.textContent = "✋ 沒有找到馬達或氣缸帶動它：拖曳下方滑桿，就像用手推動它（例如開門、關門）";
+  if (m.powered === false && m.track.length > 1 && !isSpin(m)) {
+    let k0 = 0; m.track.forEach((t, k) => { if (Math.abs(t[0]) < Math.abs(m.track[k0][0])) k0 = k; });
+    playing = false; phase = k0 / (m.track.length - 1); document.getElementById("play").textContent = "播放"; }
+  const ph = location.hash.match(/ph=([\d.]+)/); if (ph) { playing = false; phase = +ph[1]; document.getElementById("play").textContent = "播放"; }
+}
+function poseItems(m, f) {
+  const fr = m.track[f], items = [], hits = new Set(m.hits), live = f >= 0 && m.status !== "free";
+  const hot = m.hit_from == null || Math.abs(fr[0]) >= Math.abs(m.hit_from) - 0.5;   // red only once the hit happens
+  for (const I of m._near) items.push({rep:I.rep, m:I.M, col: hits.has(I.id) && hot ? RED : GRAY, a: 1});
+  m.bodies.forEach((ids, bi) => { const P = M4.fromPose(fr[bi+1]);
+    for (const id of ids) { const I = D.byId.get(id); if (!I) continue; items.push({rep:I.rep, m:M4.mul(P, I.M), col:ORANGE, a:1}); } });
+  for (const k of (m._kids || [])) { const I = D.byId.get(k.id); if (!I) continue;
+    items.push({rep:I.rep, m:M4.mul(M4.fromPose(fr[k.bi+1]), I.M), col:ORANGE, a:1}); }
+  // carried workpiece: follows its body in the direction where it is lifted, stays put otherwise
+  for (const id of (m._pay || [])) { const I = D.byId.get(id); if (!I) continue;
+    const p = (m.payload||[]).find(q => q.ids.includes(id) && Math.sign(fr[0]) === q.dir);
+    const P = payPose(p, fr);
+    items.push({rep:I.rep, m: P ? M4.mul(P, I.M) : I.M, col: hits.has(id) && hot ? RED : PAYCOL, a:1}); }
+  return items;
+}
+function tick(now) {
+  const dtm = lastNow ? Math.min(now - lastNow, 200) : 0; lastNow = now;
+  if (linePlay) lineT += dtm * lineSpeed;
+  if (sim && !cur) stepSim(dtm * lineSpeed);
+  if ((linePlay || sim) && !cur) frameMain();
+  if (live && !cur && !linePlay && !sim) { liveTick(dtm); frameMain(); }
+  if (cur && document.getElementById("modal").classList.contains("on")) {
+    const n = cur.track.length; if (n) {
+      const spin = isSpin(cur);                           // rollers, motors: keep turning at the chosen speed
+      if (playing) { popT += dtm * popSpeed; phase = spin ? (popT / SPIN_MS) % 1 : (popT / 4000) % 2; }
+      const s = spin ? phase : (phase <= 1 ? phase : 2 - phase);   // otherwise back and forth over the range
+      const f = Math.min(n-1, spin ? Math.floor(s*(n-1)) : Math.round(s*(n-1)));
+      document.getElementById("scrub").value = Math.round(s*1000);
+      const u = cur.kind === "R" ? "°" : " mm"; document.getElementById("val").textContent = `${cur.track[f][0].toFixed(1)}${u}`;
+      pop.draw(poseItems(cur, f)); }
+  }
+  requestAnimationFrame(tick);
+}
+// ---------------------------------------------------------------- hover and drag parts directly in the view
+// Point at a part: it lights up with everything that moves with it and a label says what it is.  Drag it:
+// it follows the pointer along its own motion (a door swings, a carriage slides, a lift rises) and stays
+// where it is let go, like the slider.
+function ownerOf(id) {
+  if (!lineMap) lineMap = buildLineMap();
+  const a = lineMap.get(id); return a && a.m && a.bi !== undefined && a.m.track && a.m.track.length > 1 ? a : null;
+}
+const esc_ = t => String(t).replace(/[&<>"]/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[ch]));
+let hoverTimer = 0, hoverEv = null, drag = null;
+function setHover(m) {
+  if (m === hoverM) return; hoverM = m;
+  hoverIds = new Set(m ? m.bodies.flat() : []); requestAnimationFrame(frameMain); }
+function doHover() {
+  const tip = document.getElementById("tip"), c = main.c;
+  if (!hoverEv || pickMode || linePlay || sim || drag) { tip.style.display = "none"; setHover(null); c.classList.remove("can-grab"); return; }
+  const rc = c.getBoundingClientRect(), x = hoverEv.clientX - rc.left, y = hoverEv.clientY - rc.top;
+  const I = pickRay(x, y);
+  if (!I) { tip.style.display = "none"; setHover(null); c.classList.remove("can-grab"); return; }
+  const o = ownerOf(I.id), m = o && o.m;
+  let html = `<b>${esc_(I.name || "零件")}</b>`;
+  if (m) { const v = live === m ? live.track[liveF][0] : held.has(m) ? m.track[held.get(m)][0] : null;
+    html += `<br><span style="color:${m.color}">●</span> ${esc_(m.status_text)} · ${esc_(m.driver.replace(/（.*?）/g, ""))}` +
+      (v != null ? ` · 目前 ${v.toFixed(1)}${m.kind === "R" ? "°" : " mm"}` : "") +
+      `<br><span style="color:#fdba74">拖曳即可移動${m.powered === false ? "（沒有動力源，用手推）" : ""}</span>`; }
+  else html += `<br><span style="color:#cbd5e1">固定不動</span>`;
+  tip.innerHTML = html; tip.style.display = "block";
+  tip.style.left = Math.min(x + 16, c.clientWidth - tip.offsetWidth - 8) + "px"; tip.style.top = Math.max(8, y - tip.offsetHeight - 10) + "px";
+  setHover(m || null); c.classList.toggle("can-grab", !!m);
+}
+function restFrame(m) {                  // the frame closest to where the CAD drew it
+  if (m._rest == null) { let k0 = 0; m.track.forEach((t, k) => { if (Math.abs(t[0]) < Math.abs(m.track[k0][0])) k0 = k; }); m._rest = k0; }
+  return m._rest;
+}
+function frameOf(m) {                    // the frame a part is shown at now
+  if (live === m) return liveF;
+  if (held.has(m)) return held.get(m);
+  let k0 = 0; m.track.forEach((t, k) => { if (Math.abs(t[0]) < Math.abs(m.track[k0][0])) k0 = k; }); return k0;
+}
+function setupDrag() {
+  main.onhover = e => { hoverEv = e; clearTimeout(hoverTimer);
+    if (!e) { doHover(); return; } hoverTimer = setTimeout(doHover, 70); };
+  main.ongrab = e => {
+    if (pickMode || linePlay || sim) return false;
+    if (explode > 0) { explode = 0; document.getElementById("expl").value = 0; frameMain(); }
+    const rc = main.c.getBoundingClientRect(), I = pickRay(e.clientX - rc.left, e.clientY - rc.top);
+    if (!I || !pickRay.hit) return false;
+    const o = ownerOf(I.id); if (!o) return false;
+    const m = o.m, f0 = frameOf(m), n = m.track.length;
+    // the grabbed point in the moving body's own frame, then where it is on screen at every frame
+    const P0 = M4.fromPose(m.track[f0][o.bi+1]), Pi = M4.rinv(P0), w = pickRay.hit;
+    const loc = [Pi[0]*w[0]+Pi[4]*w[1]+Pi[8]*w[2]+Pi[12], Pi[1]*w[0]+Pi[5]*w[1]+Pi[9]*w[2]+Pi[13], Pi[2]*w[0]+Pi[6]*w[1]+Pi[10]*w[2]+Pi[14]];
+    const scr = m.track.map(fr => { const Q = M4.fromPose(fr[o.bi+1]);
+      return main.project([Q[0]*loc[0]+Q[4]*loc[1]+Q[8]*loc[2]+Q[12], Q[1]*loc[0]+Q[5]*loc[1]+Q[9]*loc[2]+Q[13], Q[2]*loc[0]+Q[6]*loc[1]+Q[10]*loc[2]+Q[14]]); });
+    if (live !== m) { openLive(m, false);            // grabbed by hand: keep the scene as it is (透視 stays off)
+      liveXray = false; document.getElementById("livexray").textContent = "透視：關"; }
+    livePlaying = false; document.getElementById("liveplay").textContent = "播放";
+    drag = {m, f: f0, scr, rc, n, spin: isSpin(m)};
+    main.c.classList.add("grabbing"); document.getElementById("tip").style.display = "none";
+    return true; };
+  main.ondrag = e => {
+    if (!drag) return;
+    const x = e.clientX - drag.rc.left, y = e.clientY - drag.rc.top, n = drag.n;
+    let best = drag.f, bc = 1e30;
+    for (let f = 0; f < n; f++) { const p = drag.scr[f]; if (!p) continue;
+      let df = Math.abs(f - drag.f); if (drag.spin) df = Math.min(df, n - df);
+      const c_ = Math.hypot(p[0] - x, p[1] - y) + 60 * df / n;      // stay on the nearest branch of the path
+      if (c_ < bc) { bc = c_; best = f; } }
+    drag.f = best; livePhase = n > 1 ? best / (n - 1) : 0; liveTick(0); held.set(drag.m, best); frameMain(); };
+  main.ondrop = () => { if (drag) held.set(drag.m, drag.f); drag = null; main.c.classList.remove("grabbing"); };
+  document.getElementById("expl").oninput = e => { explode = e.target.value / 100; if (live) closeLive(); frameMain(); };
+  document.getElementById("mktoggle").onclick = () => { const b = document.getElementById("mktoggle"), off = !b.classList.contains("off");
+    b.classList.toggle("off", off); document.getElementById("markers").style.display = off ? "none" : ""; };
+}
+// ---------------------------------------------------------------- pick parts and correct the recognition there
+let pickMode = false;
+const picked = new Set();
+function pickRay(x, y) {                // the part under screen point (x, y), or null
+  const c = main.c, w = c.clientWidth, h = c.clientHeight;
+  const nx = x / w * 2 - 1, ny = 1 - y / h * 2, t = Math.tan(0.35), asp = c.width / c.height;
+  const e = main.eye(), f = norm(sub(main.cam.target, e)), r = norm(cross(f, main.upv())), u = cross(r, f);
+  const d = norm(add(f, add(scl(r, nx * t * asp), scl(u, ny * t))));
+  const cand = [], Mof = I => (shownM.get(I.id) || I.M);
+  for (const I of D.instances) { if (ghostIds.has(I.id)) continue;
+    const Mx = Mof(I), Rc = D.reps[I.rep].c;
+    const cI = Mx === I.M ? I.c : [Mx[0]*Rc[0]+Mx[4]*Rc[1]+Mx[8]*Rc[2]+Mx[12], Mx[1]*Rc[0]+Mx[5]*Rc[1]+Mx[9]*Rc[2]+Mx[13], Mx[2]*Rc[0]+Mx[6]*Rc[1]+Mx[10]*Rc[2]+Mx[14]];
+    const q = sub(cI, e), s_ = dot(q, d); if (s_ + I.r < 0) continue;
+    if (dot(q, q) - s_ * s_ > I.r * I.r) continue; cand.push([s_ - I.r, I]); }
+  cand.sort((a, b) => a[0] - b[0]);
+  let best = null, bt = 1e30;
+  for (const [s0, I] of cand) { if (s0 > bt) break;
+    const Mi = M4.rinv(Mof(I));
+    const o = [Mi[0]*e[0]+Mi[4]*e[1]+Mi[8]*e[2]+Mi[12], Mi[1]*e[0]+Mi[5]*e[1]+Mi[9]*e[2]+Mi[13], Mi[2]*e[0]+Mi[6]*e[1]+Mi[10]*e[2]+Mi[14]];
+    const dl = [Mi[0]*d[0]+Mi[4]*d[1]+Mi[8]*d[2], Mi[1]*d[0]+Mi[5]*d[1]+Mi[9]*d[2], Mi[2]*d[0]+Mi[6]*d[1]+Mi[10]*d[2]];
+    const R = D.reps[I.rep], V = R.V, F = R.F;
+    for (let k = 0; k < F.length; k += 3) {           // Moller-Trumbore
+      const a = F[k]*3, b = F[k+1]*3, cc = F[k+2]*3;
+      const e1x = V[b]-V[a], e1y = V[b+1]-V[a+1], e1z = V[b+2]-V[a+2], e2x = V[cc]-V[a], e2y = V[cc+1]-V[a+1], e2z = V[cc+2]-V[a+2];
+      const px = dl[1]*e2z - dl[2]*e2y, py = dl[2]*e2x - dl[0]*e2z, pz = dl[0]*e2y - dl[1]*e2x;
+      const det = e1x*px + e1y*py + e1z*pz; if (Math.abs(det) < 1e-12) continue;
+      const iv = 1 / det, tx = o[0]-V[a], ty = o[1]-V[a+1], tz = o[2]-V[a+2];
+      const uu = (tx*px + ty*py + tz*pz) * iv; if (uu < 0 || uu > 1) continue;
+      const qx = ty*e1z - tz*e1y, qy = tz*e1x - tx*e1z, qz = tx*e1y - ty*e1x;
+      const vv = (dl[0]*qx + dl[1]*qy + dl[2]*qz) * iv; if (vv < 0 || uu + vv > 1) continue;
+      const tt = (e2x*qx + e2y*qy + e2z*qz) * iv; if (tt > 1e-6 && tt < bt) { bt = tt; best = I; } } }
+  pickRay.hit = best ? add(e, scl(d, bt)) : null;
+  return best;
+}
+function partState(id) {                // what the program currently thinks of one part
+  const fx = D.fix || {}, ov = fx.overrides || {}, I = D.byId.get(id), nm = I ? I.name : "";
+  const mine = [];
+  if ((ov.free_parts || []).includes(id)) mine.push("你已指定：會動");
+  if ((ov.fix_parts || []).includes(id)) mine.push("你已指定：不會動");
+  if ((ov.same_body || []).some(g => g.includes(id))) mine.push("你已指定：同一整體");
+  let st;
+  if ((fx.workpieces || []).includes(nm) || (ov.workpiece || []).includes(nm)) st = "目前判定：工件";
+  else { const ms = D.markers.filter(m => m.bodies.some(b => b.includes(id)));
+    st = ms.length ? "目前判定：會動（" + [...new Set(ms.map(m => m.driver))].slice(0, 2).join("、") + "）" : "目前判定：固定，不會動"; }
+  return st + (mine.length ? "　" + mine.join("、") : "");
+}
+function drawPickList() {
+  const esc = t => String(t).replace(/[&<>"]/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[ch]));
+  const box = document.getElementById("picklist");
+  box.innerHTML = picked.size ? [...picked].map(id => { const I = D.byId.get(id);
+    return `<div style="display:flex;gap:6px;align-items:flex-start;padding:3px 0;border-bottom:1px solid #f0f2f6">
+      <div style="flex:1"><div>${esc(I ? I.name : id)}</div><div style="color:#778;font-size:12px">${esc(partState(id))}</div></div>
+      <button data-id="${id}" title="取消選取" style="border:0;background:none;cursor:pointer;color:#999">✕</button></div>`; }).join("")
+    : `<div style="color:#889;padding:4px">還沒有選取零件：在左邊 3D 畫面點一下零件</div>`;
+  box.querySelectorAll("button").forEach(b => b.onclick = () => { picked.delete(+b.dataset.id); drawPickList(); frameMain(); });
+}
+function setPickMode(on) {
+  pickMode = on;
+  if (on) { if (sim) stopSim(); if (linePlay) document.getElementById("lineplay").click(); }
+  document.getElementById("pickpanel").style.display = on ? "block" : "none";
+  document.getElementById("markers").style.opacity = on ? 0.25 : 1;
+  const b = document.getElementById("pickbtn"); b.textContent = on ? "■ 結束指定" : "🎯 指定重新辨識";
+  const notes = (D.fix && D.fix.notes) || [], nb = document.getElementById("picknotes");
+  nb.style.display = on && notes.length ? "block" : "none";
+  nb.innerHTML = "上次指定的結果：<br>" + notes.map(n => String(n).replace(/[&<>]/g, "")).join("<br>");
+  document.getElementById("pickmsg").textContent = "";
+  drawPickList(); frameMain();
+}
+document.getElementById("pickbtn").onclick = () => setPickMode(!pickMode);
+document.getElementById("pickexit").onclick = () => setPickMode(false);
+document.getElementById("pickclear").onclick = () => { picked.clear(); drawPickList(); frameMain(); };
+document.getElementById("pickgo").onclick = async () => {
+  const msg = document.getElementById("pickmsg");
+  if (!picked.size) { msg.textContent = "請先在 3D 畫面點選零件"; return; }
+  const mode = document.querySelector('input[name="pickmode"]:checked').value;
+  if (mode === "same" && picked.size < 2) { msg.textContent = "「同一個整體」至少要選兩個零件"; return; }
+  const ids = [...picked], names = [...new Set(ids.map(id => (D.byId.get(id) || {}).name).filter(Boolean))];
+  msg.style.color = "#556"; msg.textContent = "送出中…";
+  try { const r = await fetch("../reanalyze", {method: "POST", body: JSON.stringify({region: {mode, ids, names}})}); const j = await r.json();
+    if (j.ok) location.href = "../"; else { msg.style.color = "#b91c1c"; msg.textContent = j.error || "無法重新辨識"; } }
+  catch (e) { msg.style.color = "#b91c1c"; msg.textContent = "這個功能需要在 KineSim 程式裡開啟（分享的預覽頁不能重新辨識）"; }
+};
+(() => {                                 // a click (not a drag) on the 3D view picks a part
+  const c = document.getElementById("gl"); let down = null;
+  c.addEventListener("pointerdown", e => { down = [e.clientX, e.clientY]; });
+  c.addEventListener("pointerup", e => {
+    if (!pickMode || !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 5) return;
+    const rc = c.getBoundingClientRect(), I = pickRay(e.clientX - rc.left, e.clientY - rc.top);
+    if (!I) return;
+    picked.has(I.id) ? picked.delete(I.id) : picked.add(I.id); drawPickList(); frameMain(); });
+})();
+document.getElementById("lineplay").onclick = () => {
+  if (sim) stopSim(); if (pickMode) setPickMode(false);
+  linePlay = !linePlay; lineT = 0;
+  document.getElementById("linespdwrap").style.display = linePlay ? "flex" : "none";
+  const b = document.getElementById("lineplay");
+  b.textContent = linePlay ? "■ 停止" : "▶ 整條產線運動"; b.style.background = linePlay ? "#dc2626" : "#2563eb";
+  document.getElementById("markers").style.opacity = linePlay ? 0.35 : 1;
+  frameMain();
+};
+const wpSync = () => { const d = document.getElementById("wpType").value === "drum";
+  document.getElementById("wpAl").textContent = d ? "直徑 (mm)" : "長 (mm)"; document.getElementById("wpBl").style.visibility = d ? "hidden" : "visible";
+  document.getElementById("wpB").style.visibility = d ? "hidden" : "visible";
+  if (d && +document.getElementById("wpH").value < 300) { document.getElementById("wpA").value = 580; document.getElementById("wpH").value = 900; }
+  if (!d && +document.getElementById("wpH").value > 600 && document.getElementById("wpType").value === "pallet") { document.getElementById("wpA").value = 1200; document.getElementById("wpH").value = 150; } };
+document.getElementById("wpType").onchange = wpSync;
+document.getElementById("simplay").onclick = () => {
+  if (pickMode) setPickMode(false);
+  if (sim) return stopSim();
+  if (linePlay) document.getElementById("lineplay").click();
+  document.getElementById("simmsg").textContent = ""; document.getElementById("simdlg").style.display = "block";
+  let hint = document.getElementById("simhint");
+  if (!hint) { hint = document.createElement("div"); hint.id = "simhint"; hint.style.cssText = "color:#556;font-size:12.5px;margin-top:6px";
+    document.getElementById("simmsg").before(hint); }
+  const cp = conveyorPath();             // the workpiece is put in the middle of the rollers and may not be wider than them
+  hint.textContent = cp && cp.span ? `輸送滾筒長約 ${Math.round(cp.span)} mm：工件放在滾筒正中央，寬度（桶為直徑）不能超過這個長度` : ""; };
+document.getElementById("simcancel").onclick = () => { document.getElementById("simdlg").style.display = "none"; };
+document.getElementById("simgo").onclick = () => {
+  const g = id => +document.getElementById(id).value;
+  const A = g("wpA"), B = g("wpB"), H = g("wpH"), v = g("wpV");
+  if (!(A > 0 && H > 0 && v > 0 && (B > 0 || document.getElementById("wpType").value === "drum"))) { document.getElementById("simmsg").textContent = "請輸入大於 0 的尺寸與速度"; return; }
+  const err = startSim(document.getElementById("wpType").value, A, B, H, v, document.getElementById("wpRev").checked);
+  if (err) { document.getElementById("simmsg").textContent = err; return; }
+  document.getElementById("simdlg").style.display = "none"; document.getElementById("simstat").style.display = "block";
+  const b = document.getElementById("simplay"); b.textContent = "■ 停止模擬"; b.style.background = "#dc2626";
+  document.getElementById("linespdwrap").style.display = "flex"; document.getElementById("markers").style.opacity = 0.35; };
+document.getElementById("delmk").onclick = () => { if (!cur) return; hidden.add(cur.id); saveHidden();
+  document.getElementById("modal").classList.remove("on"); cur = null; applyHidden(); };
+document.getElementById("close").onclick = () => { document.getElementById("modal").classList.remove("on"); cur = null; };
+document.getElementById("play").onclick = () => { playing = !playing; document.getElementById("play").textContent = playing ? "暫停" : "播放";
+  if (playing) popT = phase * (cur && isSpin(cur) ? SPIN_MS : 4000); };
+const spdOf = v => Math.pow(2, v / 10);                                // slider -20..20 -> x0.25 .. x4
+document.getElementById("spd").oninput = e => { popSpeed = spdOf(+e.target.value); showSpeed(); };
+document.getElementById("linespd").oninput = e => { lineSpeed = spdOf(+e.target.value);
+  document.getElementById("linespdval").textContent = "×" + lineSpeed.toFixed(2).replace(/0$/, ""); };
+document.getElementById("scrub").oninput = e => { playing = false; document.getElementById("play").textContent = "播放"; phase = e.target.value/1000; };
+
+(async () => {
+  try {
+    D = await load();
+    document.getElementById("title").textContent = D.title + `（${D.instances.length} 個零件）`;
+    main = new Renderer(document.getElementById("gl"), D);
+    main.setUp(D.up || [0,1,0]); main.fit(D.bbox[0], D.bbox[1]); main.onchange = () => requestAnimationFrame(frameMain);
+    setupDrag(); setupGizmo();
+    // testing: #drag=x0,y0,x1,y1 drags with the pointer, #hover=x,y points at a part
+    let dg = location.hash.match(/drag=([\d.]+),([\d.]+),([\d.]+),([\d.]+)/), hv = location.hash.match(/hover=([\d.]+),([\d.]+)/);
+    const dm = location.hash.match(/dragmk=(\d+),(-?[\d.]+),(-?[\d.]+)/);
+    if (dm) try { const m = D.markers.find(x => x.id == dm[1]);
+      const ty = location.hash.match(/tyaw=(-?[\d.]+)/); if (ty) main.cam.yaw = +ty[1]; const tp = location.hash.match(/tpitch=(-?[\d.]+)/); if (tp) main.cam.pitch = +tp[1];
+      main.draw(mainItems());
+      const I = m.bodies[0].map(id => D.byId.get(id)).filter(Boolean).sort((a, b) => b.r - a.r)[0]; let p = main.project(I.c);
+      for (let k = 0; k < 400; k++) { const q = [p[0] + (k % 20 - 10) * 15, p[1] + (Math.floor(k / 20) - 10) * 15], J = pickRay(q[0], q[1]);
+        if (J && ownerOf(J.id) && ownerOf(J.id).m === m) { p = q; break; } }
+      dg = [0, p[0], p[1], p[0] + +dm[2], p[1] + +dm[3]].map(String);
+      const rc0 = main.c.getBoundingClientRect(), J = pickRay(p[0], p[1]);
+      window.__dbg = `own(door) ${ownerOf(I.id) ? ownerOf(I.id).m.id + "/" + ownerOf(I.id).m.parts.slice(0,20) : "none"} at ${I.name} ${p.map(Math.round)} hit ${J && J.name} own ${J && ownerOf(J.id) ? ownerOf(J.id).m.id : "-"} m.track ${m.track && m.track.length}`; } catch (err) { window.__dbg = "ERRdm " + err; }
+    if (dg || hv) setTimeout(() => { try { const c = main.c, rc = c.getBoundingClientRect();
+      const ev = (t, x, y) => c.dispatchEvent(new PointerEvent(t, {pointerId: 7, button: 0, buttons: t === "pointermove" && !dg ? 0 : 1, clientX: rc.left + x, clientY: rc.top + y, bubbles: true}));
+      if (dg) { const [x0, y0, x1, y1] = dg.slice(1).map(Number); ev("pointerdown", x0, y0);
+        for (let k = 1; k <= 10; k++) ev("pointermove", x0 + (x1 - x0) * k / 10, y0 + (y1 - y0) * k / 10); ev("pointerup", x1, y1);
+        document.title = "DRAG " + (live ? live.parts + " " + live.track[liveF][0].toFixed(1) : "none") + " " + (window.__dbg || ""); }
+      if (hv) { ev("pointermove", +hv[1], +hv[2]); }
+    } catch (err) { document.title = "ERR " + err; } }, 300);
+    window.addEventListener("resize", () => requestAnimationFrame(frameMain));
+    buildChips(); buildList(); frameMain();
+    await loadHidden(); if (hidden.size) applyHidden();
+    buildFix();
+    document.getElementById("loading").style.display = "none";
+    const sm = location.hash.match(/sim=(\w+),([\d.]+),([\d.]+),([\d.]+),([\d.]+)(,r)?(?:@([\d.]+))?/);   // testing: #sim=drum,580,0,900,300@12
+    if (sm) { const e = startSim(sm[1], +sm[2], +sm[3], +sm[4], +sm[5], !!sm[6]); if (e) document.title = e; else {
+      document.getElementById("simstat").style.display = "block";
+      const dump = /simdump/.test(location.hash) ? [] : null;
+      let prevP = null, jump = 0;
+      for (let k = 0; k < (+sm[7] || 0) * 20; k++) { stepSim(50);
+        if (dump) { const P_ = [sim.W[12], sim.W[13], sim.W[14]]; if (prevP && !sim.gone && sim.lap === (prevP.lap || 0)) jump = Math.max(jump, Math.hypot(...sub(P_, prevP))); prevP = P_; prevP.lap = sim.lap; }
+        if (dump && k % 10 === 0) { const W = sim.W, S = sim, up = S.up;
+          const col = i => [W[4*i], W[4*i+1], W[4*i+2]];
+          const ortho = Math.max(Math.abs(dot(col(0), col(1))), Math.abs(dot(col(0), col(2))), Math.abs(dot(col(1), col(2))),
+            Math.abs(Math.hypot(...col(0)) - 1), Math.abs(Math.hypot(...col(1)) - 1), Math.abs(Math.hypot(...col(2)) - 1));
+          let lo = 1e30; const V = D.reps[S.rep].V;
+          for (let i = 0; i < V.length; i += 3) { const y = W[1]*V[i]+W[5]*V[i+1]+W[9]*V[i+2]+W[13]; if (y < lo) lo = y; }
+          dump.push([+(k*0.05).toFixed(1), +S.s.toFixed(0), S.cur ? (S.cur.kind + ":" + (S.cur.t/1000).toFixed(1)) : (S.gone > 0 ? "gone" : "-"),
+            +ortho.toFixed(3), +(lo - dot(S.at(S.s), up)).toFixed(0), +(Math.acos(Math.max(-1, Math.min(1, dot(col(1), up)))) * 57.3).toFixed(1), S.rot ? 1 : 0, +jump.toFixed(0), +Math.hypot(...(d_ => sub(d_, scl(up, dot(d_, up))))(sub([W[12], W[13], W[14]], S.at(S.s)))).toFixed(0), S.alarm ? S.alarm.msg : ""]); jump = 0; } }
+      if (dump) dump.push({span: conveyorPath().span, warn: sim.warn, path: sim.nodes.map((n, i) => [+sim.cum[i].toFixed(0), +dot(n.p, sim.up).toFixed(0), n.ms.length]), st: sim.st.map(x => [x.kind, +x.s.toFixed(0)]), gaps: [...sim.gaps],
+        stlat: sim.st.map(x => { if (x.kind !== "cyc") return null; const ids = x.ref.drum.map(id => D.byId.get(id)).filter(Boolean); if (!ids.length) return null;
+          const c = scl(ids.reduce((a, I) => add(a, I.c), [0,0,0]), 1 / ids.length), q = sim.proj(c), d_ = sub(c, sim.at(q.s));
+          const t_ = norm(sub(sim.at(Math.min(sim.len, q.s + 60)), sim.at(Math.max(0, q.s - 60)))), sd = cross(sim.up, t_);
+          return [+q.s.toFixed(0), +dot(d_, sd).toFixed(0)]; })});
+      if (dump) { const pre = document.createElement("pre"); pre.id = "dump"; pre.textContent = "DUMP" + JSON.stringify(dump) + "END"; document.body.appendChild(pre); }
+      frameMain(); } }
+    // testing: #hold=21:0.5 leaves marker 21 at half its range before anything else opens
+    for (const [_, id, f] of location.hash.matchAll(/hold=(\d+):([\d.]+)/g)) { const m = D.markers.find(x => x.id == id);
+      if (m && m.track) held.set(m, Math.round(+f * (m.track.length - 1))); }
+    if (held.size) frameMain();
+    const h = location.hash.match(/[#&]m=(\d+)/); if (h) { const m = D.markers.find(x => x.id == h[1]); if (m) (/detail/.test(location.hash) ? openMarker(m) : openLive(m, true)); }
+    const cm = location.hash.match(/cam=([-\d.,]+)/);
+    if (cm) { const v = cm[1].split(",").map(Number); main.cam.target = v.slice(0,3); main.cam.dist = v[3]; main.cam.yaw = v[4]; main.cam.pitch = v[5]; frameMain(); }
+    if (/line/.test(location.hash)) document.getElementById("lineplay").click();
+    if (/seqdbg/.test(location.hash)) { if (!lineMap) lineMap = buildLineMap(); const pre = document.createElement("pre"); pre.id = "seqdbg";
+      pre.textContent = JSON.stringify(D.markers.filter(m => m.seq).map(m => ({id: m.id, role: m.seq.role, parts: m.parts.slice(0, 20),
+        ends: m.seq.role === "lift" ? [m.track[m.seq.home][0], m.track[m.seq.far][0]] : [m.track[m.seq.open][0], m.track[m.seq.closed][0]]})));
+      document.body.appendChild(pre); }
+    const yw = location.hash.match(/yaw=(-?[\d.]+)/); if (yw) { main.cam.yaw = +yw[1]; frameMain(); }
+    const pk = location.hash.match(/pickat=([\d.]+),([\d.]+)/);           // testing: #pickat=x,y (canvas px)
+    if (pk) { setPickMode(true); const I = pickRay(+pk[1], +pk[2]); if (I) picked.add(I.id); drawPickList(); frameMain();
+      const pre = document.createElement("pre"); pre.id = "pickdbg"; pre.textContent = "PICK" + JSON.stringify(I ? [I.id, I.name, partState(I.id)] : null) + "END"; document.body.appendChild(pre); }
+    requestAnimationFrame(tick);
+  } catch (e) { document.getElementById("loading").textContent = "載入失敗：" + e; }
+})();
+</script>
+<a id="homebtn" href="/" style="display:none;position:fixed;left:12px;bottom:12px;z-index:50;background:#fff;color:#1d2330;padding:8px 14px;border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.15);font-size:14px;text-decoration:none">← 回首頁</a>
+<script>if(location.pathname.startsWith("/job/"))document.getElementById("homebtn").style.display="block";</script>
+</body>
+</html>

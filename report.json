@@ -1,0 +1,101 @@
+{
+ "parts": [
+  "base",
+  "slider",
+  "arm"
+ ],
+ "ground": "base",
+ "joints": [
+  {
+   "joint": "base<->slider",
+   "type": "滑動副 prismatic",
+   "moving": [
+    "slider"
+   ],
+   "motion": "沿方向 [1.0, 0.0, 0.0]",
+   "unit": "mm",
+   "limits": {
+    "+": {
+     "value": 90.0,
+     "reason": "hit",
+     "with": [
+      [
+       "slider"
+      ],
+      [
+       "base"
+      ]
+     ]
+    },
+    "-": {
+     "value": -41.739,
+     "reason": "lost",
+     "with": null
+    }
+   },
+   "prim": {
+    "type": "trans",
+    "dir": [
+     1.0,
+     2.332953758352894e-19,
+     1.645188196323373e-16
+    ]
+   },
+   "moving_idx": [
+    1
+   ]
+  },
+  {
+   "joint": "base<->arm",
+   "type": "旋轉副 revolute",
+   "moving": [
+    "arm"
+   ],
+   "motion": "繞軸 [1.0, 0.0, 0.0] 通過點 [249.84, 49.99, 40.0]",
+   "unit": "°",
+   "limits": {
+    "+": {
+     "value": 206.056,
+     "reason": "hit",
+     "with": [
+      [
+       "arm"
+      ],
+      [
+       "base"
+      ]
+     ]
+    },
+    "-": {
+     "value": -26.039,
+     "reason": "hit",
+     "with": [
+      [
+       "arm"
+      ],
+      [
+       "base"
+      ]
+     ]
+    }
+   },
+   "prim": {
+    "type": "rot",
+    "axis": [
+     1.0,
+     0.0,
+     0.0
+    ],
+    "point": [
+     249.8389116388408,
+     49.98748937378594,
+     40.003176254868116
+    ],
+    "pitch": -7.590150201860937e-05
+   },
+   "moving_idx": [
+    2
+   ]
+  }
+ ]
+}

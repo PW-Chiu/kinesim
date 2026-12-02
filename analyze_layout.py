@@ -1,0 +1,1324 @@
+"""Contacts -> design-intent rules -> rigid groups -> joints -> mechanisms with mobility."""
+import collections
+import pickle
+import sys
+import numpy as np
+from scipy.spatial import cKDTree
+from kinesim import screw_dof
+from layout import Layout
+import re
+from mechanism import UF, FASTENER, BEARING, mobility
+import fasteners
+import multibody
+
+CYL_BARREL = re.compile(r"(SC\d+X\d+_c|SC\d+X\d+(?!.*_r)|_SC\d+X\d+_c)", re.I)
+CYL_ROD = re.compile(r"-rod|_r$|\)_r", re.I)
+DEBUG_ES = False
+SLIDE_HINT = re.compile(r"导轨|導軌|滑轨|滑軌|滑块|滑塊|guide|slide|rail|linear", re.I)
+GUIDED_CYL = re.compile(r"TCL|TC-L|MGP|MGQ|CXS|TN\d|TDA|STM|气缸|氣缸|cylinder", re.I)
+CLEVIS = re.compile(r"SC\d|CB\b|CB\(|CA\(|耳环|耳環|接头|接頭|BITK|鱼眼|魚眼|关节|關節")
+GUIDE = re.compile(r"导杆|導桿|导向轴|直线轴承|直線軸承|LM|guide|导轨|導軌")
+WORKPIECE = re.compile(r"桶(?!轮)|barrel|drum|工件")
+# belts, cables, hoses: they bend, so what they touch tells nothing about how rigid parts are held
+LEAD = re.compile(r"lead\s*screw|leadscrew|ball\s*screw|丝杆|絲桿|丝杠|絲槓|滚珠丝杠|滾珠螺桿|梯形丝杆|梯形絲桿", re.I)
+FLEX = re.compile(r"belt|cable(?!.*(anchor|cover|bridge|frame|clip|mount))|wire(?!.*(anchor|cover|clip|mount))|harness|"
+                  r"tube(?!.*(holder|jig|clamp))|hose|皮帶|皮带|線束|线束|軟管|软管|同步带|同步帶|"
+                  r"chain\s*link|(?:un)?fixed\s*end|drag.?chain|cable.?chain|拖鏈|拖链|坦克鏈|坦克链|"
+                  r"spring|弹簧|彈簧", re.I)
+MOTION_HINT = re.compile(r"轴(?!承座)|軸|销|銷|耳环|耳環|接头|接頭|翻转|翻轉|铰|鉸|摆|擺|rod|_r$|SC\d|CB|CA\(|Y接头|移栽|叉车")
+
+MAXPTS = 3000
+
+
+def load(stepdir):
+    mesh = pickle.load(open(f"{stepdir}/meshes.pkl", "rb"))
+    leaves = pickle.load(open(f"{stepdir}/leaves.pkl", "rb"))
+    names, res = pickle.load(open(f"{stepdir}/contacts.pkl", "rb"))
+    return Layout(mesh, leaves), res
+
+
+def world_cyls(L, i):
+    p, n, r, M = L.inst[i]
+    R, t = M[:3, :3], M[:3, 3]
+    out = []
+    for f in L.mesh[r][2]:
+        if f["kind"] == "cylinder":
+            out.append((R @ f["o"] + t, R @ f["ez"], f["r"]))
+    return out
+
+
+def dedupe_revolutes(joints):
+    """R13 (generic): parallel duplicate revolutes between the same two bodies -> keep the exact-axis one"""
+    def is_exact(j):
+        return j.get("exact") or j["label"].startswith(("推定", "軸承"))
+    bypair = collections.defaultdict(list)
+    for j in joints:
+        bypair[frozenset((j["g1"], j["g2"]))].append(j)
+    keep = []
+    for lst in bypair.values():
+        rs = [j for j in lst if j["kind"] == "R"]
+        others = [j for j in lst if j["kind"] != "R"]
+        chosen = []
+        for j in sorted(rs, key=lambda j: not is_exact(j)):
+            dup = [c_ for c_ in chosen if abs(c_["d"] @ j["d"]) > np.cos(np.radians(2)) and
+                   np.linalg.norm(np.cross(j["p"] - c_["p"], c_["d"])) < 25.0]
+            if not dup:
+                chosen.append(j)
+        keep += others + chosen
+    return keep
+
+
+def hinge_movers(L, N, uf, U, contacts, designed, res, log):
+    """Which side of each designed pivot moves, and what moves with it.
+
+    The smaller side of a pivot is the mover.  Pivots on one axis form a hinge line; whatever links their
+    movers (hinge leaf - tape - door panel - tape - hinge leaf) must swing as one body, so it is fused to
+    them now.  Without this the closed door, which also touches the frame all round, would be taken as
+    bolted to the frame.  Returns the mover nodes."""
+    def gsize(g):
+        xs = [x for x in range(N) if uf.f(x) == g]
+        return (len(xs), float(np.linalg.norm(L.hi[xs].max(0) - L.lo[xs].min(0))) if xs else 0.0)
+    seeds = []                                       # (mover node, base node, o, d)
+    for a, b, o, d in designed:
+        sa, sb = gsize(uf.f(a)), gsize(uf.f(b))
+        if (sa[0] > 1) != (sb[0] > 1):               # the side already bolted to other parts is the base
+            mv, bs = (b, a) if sa[0] > 1 else (a, b)
+        else:
+            mv, bs = (a, b) if sa[1] <= sb[1] else (b, a)
+        seeds.append((mv, bs, o, d))
+    lines = []
+    for sd in seeds:
+        for ln in lines:
+            o0, d0 = ln[0][2], ln[0][3]
+            if abs(sd[3] @ d0) > np.cos(np.radians(1)) and np.linalg.norm(np.cross(sd[2] - o0, d0)) < 1.0:
+                ln.append(sd)
+                break
+        else:
+            lines.append([sd])
+    adj = collections.defaultdict(set)
+    rigid = collections.defaultdict(set)             # neighbours held with no freedom at all (a mounting)
+    for a, b, P, Nn, key in contacts:
+        ga, gb = uf.f(a), uf.f(b)
+        if ga != gb and len(key) < 3:
+            adj[ga].add(gb)
+            adj[gb].add(ga)
+            if not res[key].get("prims"):
+                rigid[a].add(gb)                      # keyed by the part itself, not by its (maybe huge) group
+                rigid[b].add(ga)
+    fused = 0
+    for ln in lines:
+        if len(ln) < 2:
+            continue
+        mov = [uf.f(sd[0]) for sd in ln]
+        base = {uf.f(sd[1]) for sd in ln}
+        base |= {o for sd in ln for o in rigid[sd[1]]} - set(mov)      # and what the fixed halves are mounted on
+        src = mov[0]
+        prev, q = {src: None}, collections.deque([(src, 0)])
+        while q:
+            g, h = q.popleft()
+            if h >= 5:
+                continue
+            for o in adj[g]:
+                if o not in prev and o not in base:
+                    prev[o] = g
+                    q.append((o, h + 1))
+        for tgt in mov[1:]:
+            g = tgt if tgt in prev else None
+            while g is not None and prev[g] is not None:
+                fused += U("R14 hinge line", g, prev[g])
+                g = prev[g]
+    log(f"designed pivots {len(designed)} in {len(lines)} lines; parts fused along hinge lines {fused}")
+    return {sd[0] for sd in seeds}
+
+
+def lead_of(text, default=8.0):
+    """lead (mm per turn) from a lead screw / ball screw name: T8x8, Tr8x2, TR16*4, SFU1605 (5), 8mm lead"""
+    m_ = re.search(r"\bT[Rr]?\s?\d{1,2}\s?[xX×*]\s?(\d{1,2}(?:\.\d+)?)", text)
+    if m_:
+        return float(m_.group(1))
+    m_ = re.search(r"\bSF[UIKSE]?\s?\d{2}(\d{2})", text, re.I)
+    if m_:
+        return float(m_.group(1))
+    m_ = re.search(r"(?:lead|導程|导程)\s*[:=]?\s*(\d{1,2}(?:\.\d+)?)|(\d{1,2}(?:\.\d+)?)\s*mm\s*lead", text, re.I)
+    if m_:
+        return float(m_.group(1) or m_.group(2))
+    return default
+
+
+def analyze(L, res, log=print, overrides=None):
+    N = len(L.inst)
+    names = L.names
+    # ---------------- bearing split: inner / outer virtual bodies
+    bear = {}
+    for i, n in enumerate(names):
+        if BEARING.search(n):
+            cy = world_cyls(L, i)
+            if not cy:
+                continue
+            o, d, _ = max(cy, key=lambda c: c[2])
+            rs = [c[2] for c in cy if abs(abs(c[1] @ d) - 1) < 1e-6]
+            bear[i] = {"o": o, "d": d, "mid": (min(rs) + max(rs)) / 2, "rout": max(rs), "outer": N + len(bear)}
+    NN = N + len(bear)
+    node_name = names + [names[i] + "(外圈)" for i in bear]
+
+    def radial(P, b):
+        q = P - b["o"]
+        return np.linalg.norm(q - np.outer(q @ b["d"], b["d"]), axis=1)
+
+    contacts = []          # (a, b, P, N, pairkey)
+    for (i, j), c in res.items():
+        P = np.vstack([c["P"], c["Pb"]])
+        Nn = np.vstack([c["N"], -c["Nb"]])
+        parts = [(i, j, np.ones(len(P), bool))]
+        for side, other in ((i, j), (j, i)):
+            if side in bear:
+                b = bear[side]
+                outer = radial(P, b) > b["mid"]
+                new = []
+                for a_, b_, m in parts:
+                    for sel, node in ((m & ~outer, side), (m & outer, b["outer"])):
+                        if sel.sum() >= 6:
+                            new.append((node if a_ == side else a_, node if b_ == side else b_, sel))
+                parts = new
+        for a_, b_, m in parts:
+            contacts.append((a_, b_, P[m], Nn[m], (i, j)))
+    contacts = [c for c in contacts if not (WORKPIECE.search(node_name[c[0]]) or WORKPIECE.search(node_name[c[1]]))]
+    flex = {x for x in range(NN) if FLEX.search(node_name[x])}
+    if flex:
+        contacts = [c for c in contacts if c[0] not in flex and c[1] not in flex]
+    log(f"contacts {len(contacts)}  bearings split {len(bear)}  (workpieces excluded)")
+
+    baxes0 = [(b["o"], b["d"], b["rout"]) for b in bear.values()]
+
+    flen_cache = {}
+
+    def face_len(r_):
+        """length along its axis of every cylindrical face of rep r_"""
+        if r_ not in flen_cache:
+            V_, F_, info_ = L.mesh[r_][0], L.mesh[r_][1], L.mesh[r_][2]
+            tf = L.tri_face[r_]
+            out_ = {}
+            for fi, f in enumerate(info_):
+                if f["kind"] == "cylinder" and not f["sense"]:
+                    k_ = np.nonzero(tf == fi)[0]
+                    if len(k_):
+                        h_ = V_[F_[k_].ravel()] @ np.asarray(f["ez"], float)
+                        out_[fi] = float(h_.max() - h_.min())
+            flen_cache[r_] = out_
+        return flen_cache[r_]
+
+    def holes(i):
+        """holes of part i.  Long thin round grooves (radius <= 2.5 mm, length > 6 x radius and > 15 mm: the
+        ball grooves of a linear guide's rail and carriage) are not bolt holes and are left out"""
+        p_, n_, r_, M_ = L.inst[i]
+        R_, t_ = M_[:3, :3], M_[:3, 3]
+        fl = face_len(r_)
+        return [(R_ @ f["o"] + t_, R_ @ f["ez"], f["r"]) for fi, f in enumerate(L.mesh[r_][2])
+                if f["kind"] == "cylinder" and not f["sense"]
+                and not (f["r"] <= 2.5 and fl.get(fi, 0.0) > 6 * f["r"] and fl.get(fi, 0.0) > 15.0)]
+    # generic missing-pin candidates: two touching parts with coaxial holes of the same size
+    pin_cands = []
+    pin_by_pair = {}
+    hcache = {}
+    for (i, k) in res:
+        if WORKPIECE.search(names[i]) or WORKPIECE.search(names[k]):
+            continue
+        hi_ = hcache.setdefault(i, holes(i))
+        hk_ = hcache.setdefault(k, holes(k))
+        if not hi_ or not hk_:
+            continue
+        Oa = np.array([h[0] for h in hi_]); Da = np.array([h[1] for h in hi_]); Ra = np.array([h[2] for h in hi_])
+        Ob = np.array([h[0] for h in hk_]); Db = np.array([h[1] for h in hk_]); Rb = np.array([h[2] for h in hk_])
+        par = np.abs(Da @ Db.T) > np.cos(np.radians(1))
+        off = np.linalg.norm(np.cross(Ob[None] - Oa[:, None], Da[:, None]), axis=2) < 0.5
+        rr = np.abs(Ra[:, None] - Rb[None]) < 0.25 * np.maximum(Ra[:, None], Rb[None])
+        mine = pin_by_pair.setdefault((i, k), [])
+        for x, y in zip(*np.nonzero(par & off & rr)):        # same order as the original double loop
+            oa, da, ra = hi_[x]
+            if not any(np.linalg.norm(np.cross(c_[0] - oa, da)) < 0.5 for c_ in mine):
+                c_ = (oa, da, ra, i, k)
+                mine.append(c_)
+                pin_cands.append(c_)
+    pin_axes = [(o, d, 1.5 * r) for o, d, r, _, _ in pin_cands]     # treated like small bearings for thrust()
+
+    def thrust(P, Nn):
+        """planar contact whose normal is parallel to a bearing axis passing through the patch"""
+        c = P.mean(0)
+        nmean = Nn.mean(0)
+        if np.linalg.norm(nmean) < 0.5 * len(Nn) / max(len(Nn), 1):
+            nmean = Nn[0]
+        nmean = nmean / max(np.linalg.norm(nmean), 1e-12)
+        rad = np.linalg.norm(P - c, axis=1).max()
+        if TA[0] is None:
+            ax = baxes0 + pin_axes
+            TA[0] = (np.array([a[0] for a in ax]).reshape(-1, 3), np.array([a[1] for a in ax]).reshape(-1, 3),
+                     np.array([a[2] for a in ax], float))
+        O_, D_, R_ = TA[0]
+        if len(O_) == 0:
+            return False
+        ok = (np.abs(D_ @ nmean) > np.cos(np.radians(3))) & \
+             (np.linalg.norm(np.cross(c - O_, D_), axis=1) < max(rad, 1.0)) & (rad < 2.0 * R_)
+        return bool(ok.any())
+    TA = [None]
+    bolted = [0]
+    merge_why = []
+
+    def sibling(i, k):
+        """two rigid pieces cut from the same multi-body part (see multibody.py)"""
+        if i >= N or k >= N:
+            return False
+        pi_, pk_ = L.inst[i][0], L.inst[k][0]
+        return ("#" in pi_ or "#" in pk_) and pi_.split("#")[0] == pk_.split("#")[0] and \
+            np.allclose(L.inst[i][3], L.inst[k][3], atol=1e-6)
+    uf = UF(NN)
+    merge_log = []
+    # ---- the user's corrections for a region they picked in the preview (overrides.json)
+    #   free_parts: these parts move against what they are mounted on -> never fused to anything bigger
+    #               than themselves (screws, pins, bushings that come with them are fine); how they move is
+    #               taken from their round fits only (shaft in hole, pin in slot), flat resting faces ignored
+    #   fix_parts:  these parts do not move -> fused to the biggest body they touch
+    #   same_body:  lists of parts that form one rigid body
+    ov = overrides or {}
+    _ids = lambda xs: {int(x) for x in xs if str(x).lstrip("-").isdigit() and 0 <= int(x) < N}
+    free_set = _ids(ov.get("free_parts", ()))
+    fix_set = _ids(ov.get("fix_parts", ())) - free_set
+    same_lists = [sorted(_ids(g)) for g in ov.get("same_body", ()) if isinstance(g, (list, tuple))]
+    user_notes = []
+    nlo = np.vstack([L.lo[:N], np.zeros((NN - N, 3))]) if NN > N else L.lo[:N].copy()
+    nhi = np.vstack([L.hi[:N], np.zeros((NN - N, 3))]) if NN > N else L.hi[:N].copy()
+    for i_, b_ in bear.items():
+        nlo[b_["outer"]], nhi[b_["outer"]] = L.lo[i_], L.hi[i_]
+    gbox = {}                                  # root -> (lo, hi) of the whole group
+    free_roots = set(free_set)
+    gsize = lambda r: float(np.linalg.norm(gbox[r][1] - gbox[r][0])) if r in gbox else float(np.linalg.norm(nhi[r] - nlo[r]))
+
+    def refused(ra, rb):
+        """a merge that would fuse a part the user called movable to something bigger than itself"""
+        if not free_roots or (ra in free_roots) == (rb in free_roots):
+            return False
+        mine, other = (ra, rb) if ra in free_roots else (rb, ra)
+        return gsize(other) > gsize(mine)
+
+    def U(tag, a, b):
+        ra, rb = uf.f(a), uf.f(b)
+        if ra == rb:
+            return False
+        if not tag.startswith("user") and refused(ra, rb):
+            return False
+        merge_log.append((tag, a, b))
+        bx = (np.minimum(gbox.get(ra, (nlo[ra], nhi[ra]))[0], gbox.get(rb, (nlo[rb], nhi[rb]))[0]),
+              np.maximum(gbox.get(ra, (nlo[ra], nhi[ra]))[1], gbox.get(rb, (nlo[rb], nhi[rb]))[1]))
+        fr = ra in free_roots or rb in free_roots
+        ok = uf.u(a, b)
+        r = uf.f(a)
+        gbox[r] = bx
+        if fr:
+            free_roots.add(r)
+        return ok
+    for lst_ in same_lists:
+        for x_ in lst_[1:]:
+            U("user same body", lst_[0], x_)
+    if len(free_set) > 1:                      # picked movable parts that touch each other move as one
+        for a_, b_ in res:
+            if a_ in free_set and b_ in free_set:
+                U("user same body", a_, b_)
+    # rule 1 (structural): a fastener is a pin with a head, not a lock.  Its raw contacts are replaced by a
+    # revolute-with-retention constraint between the parts it joins (see fasteners.py); two screw axes
+    # between the same bodies then leave no freedom and the zero-dof rule fuses them, one axis leaves a pivot.
+    res_keys0 = list(res.keys())
+    ov = overrides or {}
+    contacts, syn, pins, fast_nodes, screw_cands = fasteners.apply(
+        L, N, node_name, contacts, U, log, accept=ov.get("pivot_on", ()), reject=ov.get("pivot_off", ()))
+    for v in syn.values():
+        v["designed"] = True
+    # nuts drawn loose inside a slot (T-nuts / drop-in nuts / hammer nuts in an aluminium extrusion): in the
+    # drawing they float with clearance and touch only their screw, but tightened they clamp the extrusion.
+    # Such a nut is fixed to the part around it.
+    TNUT = re.compile(r"t[\s_-]?nut|drop[\s_-]?in|hammer[\s_-]?nut|slot[\s_-]?nut|t型螺母|t形螺母|弹簧螺母|彈簧螺母|滑块螺母|滑塊螺母", re.I)
+    touch = collections.defaultdict(set)
+    for a, b, _, _, _ in contacts:
+        touch[a].add(b); touch[b].add(a)
+    vol = np.prod(np.maximum(L.hi[:N] - L.lo[:N], 1e-3), axis=1)
+    flex_name = lambda i: bool(FLEX.search(names[i]))
+
+    def _pt_tri(P, T):
+        """smallest distance from points P (n,3) to triangles T (m,3,3)"""
+        best = np.inf
+        A_, B_, C_ = T[:, 0], T[:, 1], T[:, 2]
+        n_ = np.cross(B_ - A_, C_ - A_)
+        nn = np.linalg.norm(n_, axis=1)
+        ok = nn > 1e-12
+        for p0 in np.array_split(P, max(1, len(P) // 256)):
+            q = p0[:, None, :]                                   # (k,1,3)
+            if ok.any():
+                nu = n_[ok] / nn[ok, None]
+                dpl = ((q - A_[ok]) * nu).sum(2)                 # signed plane distance
+                pr = q - dpl[..., None] * nu
+                def side(a, b):
+                    return (np.cross(b - a, pr - a) * nu).sum(2)
+                s1, s2, s3 = side(A_[ok], B_[ok]), side(B_[ok], C_[ok]), side(C_[ok], A_[ok])   # each once
+                ins = (s1 >= 0) & (s2 >= 0) & (s3 >= 0)
+                ins |= (s1 <= 0) & (s2 <= 0) & (s3 <= 0)
+                if ins.any():
+                    best = min(best, float(np.abs(dpl)[ins].min()))
+            for a, b in ((A_, B_), (B_, C_), (C_, A_)):          # edges
+                e = b - a
+                t = np.clip(((q - a) * e).sum(2) / np.maximum((e * e).sum(1), 1e-12), 0, 1)
+                best = min(best, float(np.linalg.norm(q - (a + t[..., None] * e), axis=2).min()))
+        return best
+    tn = 0
+    for x in range(N):
+        if not TNUT.search(names[x]) or any(y < N and y not in fast_nodes for y in touch.get(x, ())):
+            continue
+        inside = np.nonzero(np.all((L.lo[:N] <= L.lo[x] + 0.5) & (L.hi[:N] >= L.hi[x] - 0.5), axis=1))[0]
+        inside = [int(i) for i in inside if i != x and i not in fast_nodes and not FASTENER.search(names[i])]
+        # the nut lies wholly inside that part's box and close to its faces (its slot); of several, the closest
+        best, bd = None, 4.0
+        Vx = np.unique(np.round(L.world_tris(x).reshape(-1, 3), 3), axis=0)
+        if len(Vx) > 150:
+            Vx = Vx[np.linspace(0, len(Vx) - 1, 150).astype(int)]
+        for i in sorted(inside, key=lambda i: vol[i])[:3]:
+            Ti, Ti_lo, Ti_hi = L._tris_box(i)
+            k_ = np.all((Ti_hi >= L.lo[x] - 2) & (Ti_lo <= L.hi[x] + 2), axis=1)
+            if not k_.any():
+                continue
+            d_ = _pt_tri(Vx, Ti[k_][:1500])
+            if d_ < bd:
+                best, bd = i, d_
+        if best is not None:
+            U("R1 T-nut in slot", x, best)
+            tn += 1
+    if tn:
+        log(f"T-nuts clamped in their slots: {tn}")
+    # loose parts: a part that touches nothing at all (an LED board clipped into a toolhead, a fan held by
+    # its cover) cannot float; it is held by what is right next to it.  Attached to the nearest part
+    # within 3 mm, unless that part belongs to the machine's base (then it stays put anyway).
+    sizes = collections.Counter(uf.f(x) for x in range(N))
+    base_root = max(sizes, key=sizes.get) if sizes else None
+    deg = collections.Counter()
+    fdeg = collections.Counter()                     # contacts with flexible parts only (a cable-chain end)
+    for a, b in res:
+        deg[a] += 1
+        deg[b] += 1
+        if flex_name(b):
+            fdeg[a] += 1
+        if flex_name(a):
+            fdeg[b] += 1
+    loose = 0
+    for x in range(N):
+        if flex_name(x) or WORKPIECE.search(names[x]):
+            continue
+        # a screw that only touches a flexible part (the screws through a cable-chain end into the carriage)
+        # is still screwed into the solid part right behind it
+        only_flex = deg[x] and fdeg[x] == deg[x]
+        if (deg[x] or x in fast_nodes) and not only_flex:
+            continue
+        near = np.nonzero(np.all((L.lo[:N] <= L.hi[x] + 3) & (L.hi[:N] >= L.lo[x] - 3), axis=1))[0]
+        Vx = np.unique(np.round(L.world_tris(x).reshape(-1, 3), 3), axis=0)
+        if len(Vx) > 150:
+            Vx = Vx[np.linspace(0, len(Vx) - 1, 150).astype(int)]
+        best, bd = None, 3.0
+        for i in near[:40]:
+            i = int(i)
+            if i == x or flex_name(i):
+                continue
+            Ti, Ti_lo, Ti_hi = L._tris_box(i)
+            k_ = np.all((Ti_hi >= L.lo[x] - 3) & (Ti_lo <= L.hi[x] + 3), axis=1)
+            if k_.any():
+                d_ = _pt_tri(Vx, Ti[k_][:1500])
+                if d_ < bd:
+                    best, bd = i, d_
+        if best is not None and uf.f(best) != base_root:
+            U("R1 loose part held by neighbour", x, best)
+            loose += 1
+    # a small cluster touching only itself (a fan with its two screws, drawn with a little clearance to the
+    # toolhead it sits in) is held by whatever it sits against, like a single loose part
+    cadj = collections.defaultdict(set)
+    for a, b in res:
+        if not flex_name(a) and not flex_name(b):
+            cadj[a].add(b)
+            cadj[b].add(a)
+    seen_c = set()
+    for x0 in list(cadj):
+        if x0 in seen_c or x0 >= N:
+            continue
+        comp, st_ = {x0}, [x0]
+        while st_:
+            for q in cadj[st_.pop()] - comp:
+                comp.add(q)
+                st_.append(q)
+                if len(comp) > 8:
+                    break
+            if len(comp) > 8:
+                break
+        seen_c |= comp
+        if len(comp) > 8 or any(WORKPIECE.search(names[q]) for q in comp if q < N):
+            continue
+        if any(fdeg[q] for q in comp):                # a sprocket in its chain: turns, not held
+            continue
+        comp = [q for q in comp if q < N]
+        if not comp or any(uf.f(q) == base_root for q in comp):
+            continue
+        lo_ = L.lo[comp].min(0)
+        hi_ = L.hi[comp].max(0)
+        near = [int(i) for i in np.nonzero(np.all((L.lo[:N] <= hi_ + 6) & (L.hi[:N] >= lo_ - 6), axis=1))[0]
+                if int(i) not in comp and not flex_name(int(i))]
+        near = [i for i in near if np.all((L.lo[i] <= hi_ + 6) & (L.hi[i] >= lo_ - 6))]
+        Vx = np.unique(np.round(np.vstack([L.world_tris(q).reshape(-1, 3) for q in comp]), 3), axis=0)
+        if len(Vx) > 300:
+            Vx = Vx[np.linspace(0, len(Vx) - 1, 300).astype(int)]
+        best, bd = None, 6.0                          # drawn with a little clearance (a fan in its duct)
+        for i in near[:60]:
+            Ti, Ti_lo, Ti_hi = L._tris_box(i)
+            k_ = np.all((Ti_hi >= lo_ - 6) & (Ti_lo <= hi_ + 6), axis=1)
+            if k_.any():
+                d_ = _pt_tri(Vx, Ti[k_][:1500])
+                if d_ < bd:
+                    best, bd = i, d_
+        if best is not None and uf.f(best) != base_root:
+            for q in comp:
+                U("R1 loose part held by neighbour", q, best)
+            loose += 1
+            if __import__("os").environ.get("KS_DBG"):
+                print("CLUSTER", [names[q] for q in comp], "->", names[best], round(bd, 2))
+    if loose:
+        log(f"loose parts attached to their neighbour: {loose}")
+    # designed pivots inside multi-body parts (print-in-place hinge, motor rotor, fan impeller): the real
+    # contacts of the two halves (which include every clearance face) are replaced by one clean pin
+    sibs = collections.defaultdict(list)
+    for i in range(N):
+        sibs[(L.inst[i][0].split("#")[0], np.round(L.inst[i][3], 5).tobytes())].append(i)
+    designed = []                                    # (node a, node b, o, d)
+    for lst in sibs.values():
+        if len(lst) < 2 or not any("#" in L.inst[i][0] for i in lst):
+            continue
+        for x in range(len(lst)):
+            for y in range(x + 1, len(lst)):
+                i, k = lst[x], lst[y]
+                if not sibling(i, k):
+                    continue
+                fx = multibody.fit_axis(L.mesh, L.inst[i][2], L.inst[k][2])
+                if fx is None:
+                    continue
+                M_ = L.inst[i][3]
+                o_, d_ = M_[:3, :3] @ fx[0] + M_[:3, 3], M_[:3, :3] @ fx[1]
+                P_, N_ = fasteners.pin_points(o_, d_, fx[2], fx[3], max(fx[4], 1.5))
+                key = (i, k, "pin", len(syn))
+                syn[key] = dict(P=P_, N=N_, Pb=np.zeros((0, 3)), Nb=np.zeros((0, 3)), faces_i=[], faces_j=[],
+                                fa=None, fb=None, pin=(o_, d_), designed=True, part=True)
+                contacts = [c for c in contacts if {c[0], c[1]} != {i, k}]
+                contacts.append((i, k, P_, N_, key))
+                designed.append((i, k, o_, d_))
+    for pn in pins:
+        designed.append((pn["a"], pn["b"], pn["o"], pn["d"]))
+    if syn:
+        res = dict(res)
+        res.update(syn)
+    nf = len(fast_nodes)
+    mover_nodes = set()
+    if designed:
+        mover_nodes = hinge_movers(L, N, uf, U, contacts, designed, res, log)
+    # R2b helper: guided cylinders / slides drawn at a stroke end
+    endstop_pairs = set()
+    endstop_info = {}
+
+    def endstop_slide(keys):
+        Pc, Nc, Pp, Np_ = [], [], [], []
+        for key in keys:
+            c = res[key]
+            for inst, P_, N_, F_, sg in ((key[0], c["P"], c["N"], c.get("fa"), 1.0), (key[1], c["Pb"], c["Nb"], c.get("fb"), -1.0)):
+                if F_ is None:
+                    return None
+                info = L.mesh[L.inst[inst][2]][2]
+                kinds = np.array([info[int(f)]["kind"] if 0 <= int(f) < len(info) else "?" for f in F_])
+                cyl = kinds == "cylinder"
+                Pc.append(P_[cyl]); Nc.append(sg * N_[cyl])
+                Pp.append(P_[~cyl]); Np_.append(sg * N_[~cyl])          # end faces, chamfers ...
+        Pc, Nc, Pp, Np_ = np.vstack(Pc), np.vstack(Nc), np.vstack(Pp), np.vstack(Np_)
+        if DEBUG_ES:
+            print("ES keys", [(L.names[k[0]][:14], L.names[k[1]][:14]) for k in keys][:6], "ncyl", len(Pc), "nstop", len(Pp))
+        if len(Pc) < 12 or len(Pp) == 0:
+            return None
+        try:
+            jt2, pr2, _ = screw_dof(Pc, Nc)
+        except Exception:
+            return None
+        if len(pr2) != 1 or pr2[0]["type"] != "trans":
+            if DEBUG_ES:
+                print("   cyl-only:", jt2, [p["type"] for p in pr2])
+            return None
+        a = pr2[0]["dir"] / np.linalg.norm(pr2[0]["dir"])
+        # surfaces that resist the axial slide must all face the same way (a one-sided stop), never both ways
+        ax = Np_ @ a
+        stop = np.abs(ax) > 0.25
+        if DEBUG_ES:
+            print("   dir ok; stops +", int((ax[stop] > 0).sum()), " -", int((ax[stop] < 0).sum()))
+        if stop.any() and min((ax[stop] > 0).mean(), (ax[stop] < 0).mean()) > 0.05:
+            return None
+        # which stroke end is drawn?  A stop on the housing's outer end face = rod plate resting on the body
+        # (retracted: it can only go out).  A stop inside the housing = piston against the front cover
+        # (extended: it can only come back in).
+        k0, k1 = int(keys[0][0]), int(keys[0][1])
+        span = {}
+        for k in (k0, k1):
+            V = L.mesh[L.inst[k][2]][0] @ L.inst[k][3][:3, :3].T + L.inst[k][3][:3, 3]
+            pr = V @ a
+            span[k] = (pr.min(), pr.max())
+        sp = float(np.median(Np_[stop] @ a * 0 + (Pp[stop] @ a))) if stop.any() else None
+        inside = [k for k in (k0, k1) if sp is not None and span[k][0] + 2.0 < sp < span[k][1] - 2.0]
+        vol = lambda k: np.prod(L.hi[k] - L.lo[k])
+        if inside:
+            house = inside[0] if len(inside) == 1 else max(inside, key=vol)
+            mover = k1 if house == k0 else k0
+            ch, cm = (L.lo[house] + L.hi[house]) / 2, (L.lo[mover] + L.hi[mover]) / 2
+            free = (1.0 if (ch - cm) @ a >= 0 else -1.0) * a          # extended: back toward the housing
+        else:
+            house = max((k0, k1), key=vol)
+            mover = k1 if house == k0 else k0
+            ch, cm = (L.lo[house] + L.hi[house]) / 2, (L.lo[mover] + L.hi[mover]) / 2
+            free = (1.0 if (cm - ch) @ a >= 0 else -1.0) * a          # retracted: out, away from the housing
+        return jt2, pr2, free, mover
+    def round_fits(keys):
+        """contact points on cylindrical faces only (shaft in hole, pin in slot): what defines how a part
+        moves once its flat resting / bolted faces are ignored"""
+        Pc, Nc = [np.zeros((0, 3))], [np.zeros((0, 3))]
+        for key in keys:
+            c = res.get(key)
+            if c is None or len(key) >= 3:
+                continue
+            for inst, P_, N_, F_, sg in ((key[0], c["P"], c["N"], c.get("fa"), 1.0), (key[1], c["Pb"], c["Nb"], c.get("fb"), -1.0)):
+                if F_ is None or not len(P_) or len(F_) != len(P_):
+                    continue
+                info = L.mesh[L.inst[inst][2]][2]
+                kinds = np.array([info[int(f)]["kind"] if 0 <= int(f) < len(info) else "?" for f in F_])
+                sel = kinds == "cylinder"
+                Pc.append(P_[sel])
+                Nc.append(sg * N_[sel])
+        P_, N_ = np.vstack(Pc), np.vstack(Nc)
+        return (P_, N_) if len(P_) >= 6 else (np.zeros((0, 3)), np.zeros((0, 3)))
+    key_dof = {}
+
+    def guide_slide(real):
+        """a carriage on its rail(s) that also brushes something else at the side (a block grazing the frame,
+        a fillet that just touches): the rail contacts alone allow sliding, the extra contact's faces are
+        parallel to the sliding direction, but its slightly tilted mesh normals lock everything when all are
+        taken together.  Keep the rail contacts, and of the others only what faces the sliding direction (end
+        stops).  Returns (type, prims) of a slide, or None."""
+        best, d = 0, None
+        for P_, N_, key in real:
+            if key not in key_dof:
+                try:
+                    _, pr_, _ = screw_dof(P_, N_)
+                    key_dof[key] = pr_[0]["dir"] if len(pr_) == 1 and pr_[0]["type"] == "trans" else None
+                except Exception:
+                    key_dof[key] = None
+            if key_dof[key] is not None and len(P_) > best:
+                best, d = len(P_), np.asarray(key_dof[key], float)
+        if d is None:
+            return None
+        d = d / np.linalg.norm(d)
+        Ps, Ns, guide_pts = [], [], 0
+        for P_, N_, key in real:
+            if key_dof[key] is not None and abs(np.asarray(key_dof[key]) @ d) > np.cos(np.radians(3)):
+                Ps.append(P_); Ns.append(N_); guide_pts += len(P_)
+            else:
+                k_ = np.abs(N_ @ d) > 0.5
+                Ps.append(P_[k_]); Ns.append(N_[k_])
+        P_, N_ = np.vstack(Ps), np.vstack(Ns)
+        if guide_pts < 0.5 * sum(len(x[0]) for x in real):
+            return None                        # the rail is not what carries this pair
+        if len(P_) > MAXPTS:
+            sel = np.random.default_rng(0).choice(len(P_), MAXPTS, replace=False)
+            P_, N_ = P_[sel], N_[sel]
+        try:
+            jt_, pr_, _ = screw_dof(P_, N_)
+        except Exception:
+            return None
+        if len(pr_) == 1 and pr_[0]["type"] == "trans" and abs(np.asarray(pr_[0]["dir"]) @ d) > np.cos(np.radians(3)):
+            return jt_ + "（導軌）", pr_
+        return None
+    # rule 2: zero-DOF contacts are rigid; iterate at group level
+    for it in range(14):
+        agg = collections.defaultdict(list)
+        for a, b, P, Nn, key in contacts:
+            ga, gb = uf.f(a), uf.f(b)
+            if ga != gb:
+                agg[(min(ga, gb), max(ga, gb))].append((P, Nn, key))
+        merged = 0
+        gdof = {}
+        link = {}
+
+        def lf(x):
+            link.setdefault(x, x)
+            while link[x] != x:
+                link[x] = link[link[x]]
+                x = link[x]
+            return x
+        for a, b, _, _, key in contacts:                # bodies already held together by a designed pivot
+            if len(key) >= 3:
+                link[lf(uf.f(a))] = lf(uf.f(b))
+        movers = {uf.f(x) for x in mover_nodes}
+        deferred = []
+        for (ga, gb), lst in agg.items():
+            pinned = any(len(x[2]) >= 3 for x in lst)
+            if pinned:
+                lst = [x for x in lst if len(x[2]) >= 3]   # other contacts of a pivoted pair are stops
+            elif link and (ga in movers or gb in movers) and lf(ga) == lf(gb):
+                continue                                   # e.g. the closed door against the frame: a stop
+            real = [x for x in lst if len(x[2]) < 3]
+            P = np.vstack([x[0] for x in real]) if real else np.zeros((0, 3))
+            Nn = np.vstack([x[1] for x in real]) if real else np.zeros((0, 3))
+            alt = refused(ga, gb)                      # a part the user called movable (see round_fits)
+            if len(P) > MAXPTS:
+                sel = np.random.default_rng(0).choice(len(P), MAXPTS, replace=False)
+                P, Nn = P[sel], Nn[sel]
+            for x in lst:                              # pin constraints of fasteners are never thinned out
+                if len(x[2]) >= 3:
+                    P, Nn = np.vstack([P, x[0]]), np.vstack([Nn, x[1]])
+            try:
+                jt, prims, _ = screw_dof(P, Nn)
+            except Exception:
+                continue
+            if alt and len(prims) not in (1, 2):
+                # locked (or only resting) as drawn: take the motion its round fits allow, ignoring flat
+                # resting / bolted faces
+                P2, N2 = round_fits([x[2] for x in real])
+                try:
+                    jt2, pr2, _ = screw_dof(P2, N2) if len(P2) else (None, [], None)
+                except Exception:
+                    jt2, pr2 = None, []
+                if len(pr2) in (1, 2):
+                    jt, prims = jt2 + "（使用者指定可動）", pr2
+            if not alt and not (len(prims) == 1 and prims[0]["type"] == "trans") and len(real) >= 2:
+                g3 = guide_slide(real)
+                if g3 is not None:
+                    jt, prims = g3
+            gdof[(ga, gb)] = (jt, prims, [x[2] for x in lst])
+            if not prims:
+                es = endstop_slide([x[2] for x in lst]) if any(GUIDED_CYL.search(node_name[x]) or SLIDE_HINT.search(node_name[x])
+                                                               for x in range(NN) if uf.f(x) in (ga, gb)) else None
+                if es is not None:
+                    # R2b: rods sliding in bores, blocked only by touching end faces = a stroke end, not a lock
+                    gdof[(ga, gb)] = (es[0], es[1], [x[2] for x in lst])
+                    endstop_pairs.add((ga, gb))
+                    endstop_info[(ga, gb)] = (es[2], es[3])
+                    continue
+                if ga in movers or gb in movers:
+                    deferred.append((ga, gb, "R2 zero-dof"))    # decided after the fixed structure has settled
+                    continue
+                merged += U("R2 zero-dof", ga, gb)
+                merge_why.append(("R2", ga, gb, [k_ for k_ in gdof[(ga, gb)][2] if len(k_) == 2][:4]))
+            elif len(prims) >= 3 and not thrust(P, Nn):
+                if ga in movers or gb in movers:
+                    deferred.append((ga, gb, "R8 bolted"))
+                    continue
+                merged += U("R8 bolted", ga, gb)          # R8: resting machine parts are bolted (bolts omitted in CAD)
+                merge_why.append(("R8", ga, gb, [k_ for k_ in gdof[(ga, gb)][2] if len(k_) == 2][:4]))
+                bolted[0] += 1
+        if merged == 0 and deferred:
+            # things that touch a swinging body: bonded to it (handle, tape, magnets) unless they belong to
+            # the structure the pivot hangs on, in which case the contact is just where it comes to rest
+            for ga, gb, tag in deferred:
+                la, lb = lf(uf.f(ga)), lf(uf.f(gb))
+                if la == lb and uf.f(ga) != uf.f(gb):
+                    continue
+                if U(tag, ga, gb):
+                    merged += 1
+                    link[lf(la)] = lf(lb)
+        log(f"iteration {it}: merged {merged}")
+        if merged == 0:
+            break
+
+    # ---------------- joints between groups
+    joints, resting, other = [], [], []
+    for (ga, gb), (jt, prims, keys) in gdof.items():
+        ga, gb = uf.f(ga), uf.f(gb)
+        if ga == gb:
+            continue
+        nr = sum(p["type"] == "rot" for p in prims)
+        nt = len(prims) - nr
+        if (nr, nt) in ((1, 0), (0, 1), (1, 1)):
+            kind = {(1, 0): "R", (0, 1): "P", (1, 1): "C"}[(nr, nt)]
+            if kind in ("R", "C"):
+                pr = [p for p in prims if p["type"] == "rot"][0]
+                d, p = pr["axis"], pr["point"]
+                # snap to the nearest exact CAD cylinder axis of the contacting faces
+                best, bdist = None, 1e9
+                for key in keys:
+                    if len(key) >= 3:
+                        continue
+                    c = res[key]
+                    for inst, faces in ((key[0], c["faces_i"]), (key[1], c["faces_j"])):
+                        ax = L.exact_axis(inst, faces)
+                        if ax is None:
+                            continue
+                        o, dd, radii = ax
+                        dist = np.linalg.norm(np.cross(o - p, d))
+                        tol = max(1.0, max(radii) if radii else 1.0)
+                        if abs(dd @ d) > np.cos(np.radians(2)) and dist < tol and dist < bdist:
+                            best, bdist = (o, dd * np.sign(dd @ d)), dist
+                exact = best is not None
+                if best:
+                    p, d = best
+                for key in keys:                       # pivot about a screw: use the screw axis itself
+                    if len(key) >= 3:
+                        po, pd = res[key]["pin"]
+                        if abs(pd @ d) > np.cos(np.radians(3)) and np.linalg.norm(np.cross(po - p, pd)) < 1.5:
+                            p, d, exact = po, pd * np.sign(pd @ d), True
+                            jt = "內建樞軸 built-in pivot" if res[key].get("part") else "螺絲樞轉 screw pivot"
+                            break
+            else:
+                d = [p for p in prims if p["type"] == "trans"][0]["dir"]
+                p = np.mean(np.vstack([res[k]["P"] for k in keys]), 0)
+            jd = dict(g1=ga, g2=gb, kind=kind, p=p, d=d, p2=p.copy(), d2=d.copy(),
+                      R1_0=np.eye(3), R2_0=np.eye(3), label=jt, keys=keys,
+                      exact=(kind in ("R", "C") and exact))
+            if any(len(k_) >= 3 for k_ in keys):
+                jd["designed"] = True
+            for (a_, b_), (fd_, fi_) in endstop_info.items():
+                if kind == "P" and (uf.f(a_), uf.f(b_)) in ((ga, gb), (gb, ga)):
+                    jd["endstop"] = True
+                    jd["free_dir"], jd["free_inst"] = np.asarray(fd_, float), fi_
+            joints.append(jd)
+        elif nr + nt >= 3:
+            resting.append((ga, gb, jt))
+        else:
+            other.append((ga, gb, jt))
+    # ---------------- design-intent rules on candidate joints
+    def names_of(g):
+        return [node_name[x] for x in range(NN) if uf.f(x) == g]
+    gnames = collections.defaultdict(list)
+    for x in range(NN):
+        gnames[uf.f(x)].append(node_name[x])
+    baxes = [(b["o"], b["d"]) for b in bear.values()]
+    kept, suspect, pressfit = [], [], 0
+    c_pending = []
+    bear_nodes = set(bear) | {b["outer"] for b in bear.values()}
+    bnode_group = lambda g: any(x in bear_nodes for x in range(NN) if uf.f(x) == g)
+    coax = []
+    rest = []
+    for j in joints:
+        hit = None
+        if j["kind"] in ("R", "C"):
+            for o, d in baxes:
+                if abs(d @ j["d"]) > np.cos(np.radians(1)) and np.linalg.norm(np.cross(j["p"] - o, d)) < 0.5:
+                    hit = (o, d)
+                    break
+        if hit is None:
+            rest.append(j)
+            continue
+        o, d = hit
+        P = np.vstack([res[k]["P"] for k in j["keys"]])
+        q = P - o
+        j["crad"] = float(np.median(np.linalg.norm(q - np.outer(q @ d, d), axis=1)))
+        coax.append(j)
+    # R3a: fits on a bearing ring itself are press fits
+    for j in coax:
+        if any(k[0] in bear or k[1] in bear for k in j["keys"]):
+            pressfit += U("R3a bearing fit", j["g1"], j["g2"])
+            j["done"] = True
+    # bearing-separated group pairs: slip joints between them are redundant, not press fits
+    bpairs = set()
+    for i_, b in bear.items():
+        a_, c_ = uf.f(i_), uf.f(b["outer"])
+        bpairs.add((min(a_, c_), max(a_, c_)))
+    def bsep(j):
+        a_, c_ = uf.f(j["g1"]), uf.f(j["g2"])
+        return (min(a_, c_), max(a_, c_)) in bpairs
+    # R3b: other coaxial parts (seals, spacers, housings) stick to their largest-radius partner
+    by_group = collections.defaultdict(list)
+    for j in coax:
+        if not j.get("done") and not bsep(j):
+            by_group[j["g1"]].append(j)
+            by_group[j["g2"]].append(j)
+    for g, lst in by_group.items():
+        live = [j for j in lst if uf.f(j["g1"]) != uf.f(j["g2"]) and not bsep(j)]
+        if not live:
+            continue
+        top = max(live, key=lambda j: j["crad"])
+        pressfit += U("R3b coaxial part", top["g1"], top["g2"])
+    for j in coax:
+        if uf.f(j["g1"]) != uf.f(j["g2"]):
+            rest.append(j)                                   # remaining coaxial slip joints (redundant R)
+    for j in rest:
+        n1, n2 = gnames[uf.f(j["g1"])], gnames[uf.f(j["g2"])]
+        if j.get("endstop"):
+            cyl = any(GUIDED_CYL.search(n) for n in n1 + n2)
+            j["label"] = "氣壓缸 cylinder stroke（導桿型，CAD 畫在行程端點）" if cyl else "滑動副 prismatic（端面為行程端點）"
+            kept.append(j)
+            continue
+        if "crad" in j:
+            j["kind"] = "R"
+            kept.append(j)
+            continue
+        bar = any(CYL_BARREL.search(n) and not CYL_ROD.search(n) for n in n1 + n2)
+        rod = any(CYL_ROD.search(n) for n in n1 + n2)
+        if bar and rod and j["kind"] in ("C", "P", "R"):
+            j["kind"], j["label"] = "P", "氣壓缸 cylinder stroke"   # R4: cylinder rod = stroke
+            kept.append(j)
+            continue
+        if j["kind"] == "C" and any(CLEVIS.search(n) for n in n1 + n2):
+            j["kind"], j["label"] = "R", "樞轉銷 pivot"         # R6 exception: cylinder mounting pivots
+            kept.append(j)
+            continue
+        if j["kind"] == "C" and not any(GUIDE.search(n) for n in n1 + n2):
+            c_pending.append(j)                              # R6 (generic): decided later by loop membership
+            continue
+        if not any(MOTION_HINT.search(n) for n in n1 + n2):
+            j["label"] = j["label"] + "（無名稱線索，待確認）"     # R5 (generic): keep, but flag for review
+            j["unconfirmed"] = True
+        kept.append(j)
+    # R7: a revolute coaxial with a cylinder stroke axis is the threaded rod end -> fixed
+    strokes = [j for j in kept if j["kind"] == "P" and "cylinder" in j.get("label", "")]
+    k2 = []
+    for j in kept:
+        if j["kind"] == "R" and any(abs(s_["d"] @ j["d"]) > np.cos(np.radians(2)) and
+                                     np.linalg.norm(np.cross(j["p"] - s_["p"], s_["d"])) < 2.0 for s_ in strokes):
+            U("R7 rod end thread", j["g1"], j["g2"])            # coaxial with the stroke: threaded rod end
+            suspect.append(("R→固定(活塞桿端螺紋)", [], []))
+        elif j["kind"] == "R" and j["label"].startswith("樞轉") and \
+                any(abs(s_["d"] @ j["d"]) > np.cos(np.radians(20)) for s_ in strokes):
+            suspect.append(("R→忽略(與行程近平行的偶然接觸)", [], []))   # incidental, not a constraint
+        else:
+            k2.append(j)
+    kept = k2
+    # re-map surviving joints to (possibly merged) groups
+    joints = []
+    for j in kept:
+        j["g1"], j["g2"] = uf.f(j["g1"]), uf.f(j["g2"])
+        if j["g1"] != j["g2"]:
+            joints.append(j)
+    log(f"R8 bolted resting contacts: {bolted[0]}")
+    log(f"rules: press-fit merged {pressfit}, suspect->fixed {len(suspect)}, kept {len(joints)}")
+    for i, b in bear.items():                                  # bearing: inner <-> outer revolute
+        gi, go = uf.f(i), uf.f(b["outer"])
+        if gi != go:
+            joints.append(dict(g1=go, g2=gi, kind="R", p=b["o"], d=b["d"], p2=b["o"].copy(), d2=b["d"].copy(),
+                               R1_0=np.eye(3), R2_0=np.eye(3), label="軸承 bearing", keys=[]))
+    def A_groups(g):
+        return [x for x in range(NN) if uf.f(x) == g]
+
+    def axisym(g, p, d):
+        """every face of the group is a surface of revolution about (p, d) or a plane normal to d"""
+        for x in A_groups(g):
+            if x >= N or x in fast_nodes:
+                continue
+            _, _, r_, M_ = L.inst[x]
+            R_, t_ = M_[:3, :3], M_[:3, 3]
+            for f in L.mesh[r_][2]:
+                if f["kind"] == "plane":
+                    if abs(abs((R_ @ f["ez"]) @ d) - 1) > 1e-3:
+                        return False
+                elif f["kind"] in ("cylinder", "cone", "torus", "sphere"):
+                    o = R_ @ f["o"] + t_
+                    if f["kind"] != "sphere" and abs(abs((R_ @ f["ez"]) @ d) - 1) > 1e-3:
+                        return False
+                    if np.linalg.norm(np.cross(o - p, d)) > 0.5:
+                        return False
+                else:
+                    return False
+        return True
+
+    def size(g):
+        xs = [x for x in A_groups(g) if x < N]
+        return np.linalg.norm(L.hi[xs].max(0) - L.lo[xs].min(0)) if xs else 0.0
+
+    def small_vs(g, h):
+        return size(g) < 0.5 * size(h)
+    # R11 (generic): missing pins between touching parts with coaxial equal holes
+    pins = 0
+    by_pair = collections.defaultdict(list)
+    for o, d, r, i, k in pin_cands:
+        if i in flex or k in flex:
+            continue                           # links of a drag chain, belts: not rigid joints
+        gi_, gk_ = uf.f(i), uf.f(k)
+        if gi_ != gk_:
+            by_pair[(min(gi_, gk_), max(gi_, gk_))].append((o, d, r, i, k))
+    slides = collections.defaultdict(list)        # holes along a slide axis are rod passages, not bolt holes
+    for j in joints:
+        if j["kind"] == "P" and j.get("endstop"):
+            g1_, g2_ = uf.f(j["g1"]), uf.f(j["g2"])
+            slides[(min(g1_, g2_), max(g1_, g2_))].append(np.asarray(j["d"], float) / np.linalg.norm(j["d"]))
+    piv_pairs = {frozenset((uf.f(j["g1"]), uf.f(j["g2"]))) for j in joints if j.get("designed")}
+    # holes that already hold a drawn screw say nothing about missing bolts: that screw's own rule decides
+    fax = [a_ for a_ in (fasteners.part_axis(L, x) for x in fast_nodes if x < N) if a_ is not None]
+    FO = np.array([a_["o"] for a_ in fax]) if fax else np.zeros((0, 3))
+    FD = np.array([a_["d"] for a_ in fax]) if fax else np.zeros((0, 3))
+    FA = np.array([[a_["a0"], a_["a1"]] for a_ in fax]) if fax else np.zeros((0, 2))
+
+    def occupied(o, d):
+        if not len(FO):
+            return False
+        par = np.abs(FD @ d) > np.cos(np.radians(2))
+        if not par.any():
+            return False
+        q = o - FO[par]
+        ax_ = np.einsum("ij,ij->i", q, FD[par])
+        off = np.linalg.norm(q - ax_[:, None] * FD[par], axis=1)
+        return bool(((off < 0.8) & (ax_ > FA[par, 0] - 5) & (ax_ < FA[par, 1] + 5)).any())
+    # a carriage on its rail (linear guide): the ball grooves of carriage and rail are small round surfaces
+    # running along the slide, several of them side by side -- they look like a pattern of coaxial holes
+    # but are raceways
+    grooves = collections.defaultdict(list)
+    for j in joints:
+        if j["kind"] == "P" and not j.get("endstop"):
+            g1_, g2_ = uf.f(j["g1"]), uf.f(j["g2"])
+            grooves[(min(g1_, g2_), max(g1_, g2_))].append(np.asarray(j["d"], float) / np.linalg.norm(j["d"]))
+    for (ga_, gb_), lst in by_pair.items():
+        if frozenset((ga_, gb_)) in piv_pairs:
+            continue                           # the pivot between these two is already known
+        gr = grooves.get((ga_, gb_), [])
+        lst = [c for c in lst if not (c[2] < 4.0 and any(abs(c[1] @ a_) > np.cos(np.radians(3)) for a_ in gr))]
+        sl = slides.get((ga_, gb_), [])
+        lst = [c for c in lst if not any(abs(c[1] @ a_) > np.cos(np.radians(3)) for a_ in sl)]
+        lst = [c for c in lst if not occupied(c[0], c[1])]
+        if not lst:
+            continue
+        axes = []
+        for o, d, r, i, k in lst:
+            if not any(abs(d @ d2) > np.cos(np.radians(1)) and np.linalg.norm(np.cross(o - o2, d)) < 0.5 for o2, d2 in axes):
+                axes.append((o, d))
+        if len(axes) >= 2:                 # several separate hole axes = bolt pattern without bolts -> fixed
+            U("R11 bolt pattern", ga_, gb_)
+            continue
+        o, d = axes[0]
+        joints.append(dict(g1=ga_, g2=gb_, kind="R", p=o, d=d, p2=o.copy(), d2=d.copy(),
+                           R1_0=np.eye(3), R2_0=np.eye(3), label="推定銷軸 inferred pin", keys=[]))
+        pins += 1
+    log(f"R11 inferred pins: {pins}")
+    # R10: a pair already joined by bearings moves about the bearing axis; other contact joints there are incidental
+    bj = collections.defaultdict(list)
+    for j in joints:
+        if j["label"].startswith("軸承"):
+            bj[frozenset((uf.f(j["g1"]), uf.f(j["g2"])))].append(j)
+    incidental = []
+    keep = []
+    for j in joints:
+        key = frozenset((uf.f(j["g1"]), uf.f(j["g2"])))
+        if key in bj and not j["label"].startswith("軸承"):
+            b0 = bj[key][0]
+            same = abs(b0["d"] @ j["d"]) > np.cos(np.radians(2)) and np.linalg.norm(np.cross(j["p"] - b0["p"], b0["d"])) < 1.0
+            if j["kind"] == "P" or not same:
+                incidental.append(j)
+                continue
+        keep.append(j)
+    joints = keep
+    log(f"R10 incidental contacts dropped: {len(incidental)}")
+    # R9: idle passengers (washers / shims) hanging on a single coaxial slip joint -> fixed to their seat
+    for _ in range(3):
+        deg = collections.Counter()
+        for j in joints:
+            deg[uf.f(j["g1"])] += 1
+            deg[uf.f(j["g2"])] += 1
+        keep = []
+        for j in joints:
+            a_, b_ = uf.f(j["g1"]), uf.f(j["g2"])
+            if a_ == b_:
+                continue
+            leaf = [g for g in (a_, b_) if deg[g] == 1]
+            other = {a_: b_, b_: a_}
+            idle = j["kind"] == "R" and any(not any(x in bear_nodes for x in A_groups(g)) and
+                                             (axisym(g, j["p"], j["d"]) or "crad" in j) and small_vs(g, other[g])
+                                             for g in leaf)
+            if idle:
+                U("R9 idle washer", a_, b_)
+                continue
+            keep.append(j)
+        joints = keep
+    for j in joints:
+        j["g1"], j["g2"] = uf.f(j["g1"]), uf.f(j["g2"])
+    joints = [j for j in joints if j["g1"] != j["g2"]]
+    joints = dedupe_revolutes(joints)
+    # R12 (generic): coaxial connectors (pins, bushings): every joint of the body is a revolute about the same
+    # axis and they reach >= 2 different neighbours -> its own spin is meaningless; attach it to one neighbour
+    for _ in range(4):
+        adj = collections.defaultdict(list)
+        for j in joints:
+            adj[j["g1"]].append(j)
+            adj[j["g2"]].append(j)
+        changed = False
+        for gq, js_ in adj.items():
+            if not js_ or any(j["kind"] != "R" for j in js_):
+                continue
+            d0, p0 = js_[0]["d"], js_[0]["p"]
+            if not all(abs(j["d"] @ d0) > np.cos(np.radians(1)) and np.linalg.norm(np.cross(j["p"] - p0, d0)) < 0.5
+                       for j in js_):
+                continue
+            nbrs = {j["g2"] if j["g1"] == gq else j["g1"] for j in js_}
+            if len(nbrs) >= 2 and axisym(gq, p0, d0):
+                U("R12 coaxial connector", gq, sorted(nbrs)[0])
+                changed = True
+                break
+        if not changed:
+            break
+        for j in joints:
+            j["g1"], j["g2"] = uf.f(j["g1"]), uf.f(j["g2"])
+        joints = [j for j in joints if j["g1"] != j["g2"]]
+    joints = dedupe_revolutes(joints)
+    # R6 (generic): an axially free cylindrical fit inside a closed loop is an actuator / guide (keep);
+    # a dead-end one is a press or keyed fit (fixed)
+    for _ in range(3):
+        changed = False
+        for j in c_pending:
+            if j.get("decided"):
+                continue
+            a_, b_ = uf.f(j["g1"]), uf.f(j["g2"])
+            if a_ == b_:
+                j["decided"] = True
+                continue
+            adj = collections.defaultdict(set)
+            for k in joints:
+                adj[uf.f(k["g1"])].add(uf.f(k["g2"]))
+                adj[uf.f(k["g2"])].add(uf.f(k["g1"]))
+            seen, st = {a_}, [a_]
+            while st:
+                for q in adj[st.pop()] - seen:
+                    seen.add(q)
+                    st.append(q)
+            if b_ in seen:
+                j["g1"], j["g2"] = a_, b_
+                j["label"] = "圓柱副（迴路內：推定致動器／導桿）"
+                joints.append(j)
+            else:
+                U("R6 C-fit", a_, b_)
+                suspect.append(("C→固定(軸向無限位)", [], []))
+            j["decided"] = True
+            changed = True
+        if not changed:
+            break
+    # the user's "does not move": the whole body it ended up in is fused to the biggest body that touches it
+    # (done last, when bearings, shafts and wheels have already been put together)
+    if fix_set:
+        for x_ in sorted(fix_set):
+            nb_ = {}
+            for a, b, _, _, _ in contacts:
+                if uf.f(a) == uf.f(x_) and uf.f(b) != uf.f(x_):
+                    nb_[uf.f(b)] = 1
+                elif uf.f(b) == uf.f(x_) and uf.f(a) != uf.f(x_):
+                    nb_[uf.f(a)] = 1
+            if nb_:
+                U("user fixed", x_, max(nb_, key=gsize))
+            else:
+                user_notes.append(f"{names[x_]}：沒有碰到其他零件，無法固定")
+    for j in joints:
+        j["g1"], j["g2"] = uf.f(j["g1"]), uf.f(j["g2"])
+    joints = [j for j in joints if j["g1"] != j["g2"]]
+    # a lead screw turns about its own axis: a joint of it found a few degrees off (thread faces, a loose
+    # coupling) is put on the screw's axis, otherwise three screws lifting one bed lock each other
+    LEAD = re.compile(r"lead\s*screw|leadscrew|ball\s*screw|丝杆|絲桿|丝杠|絲槓|滚珠丝杠|滾珠螺桿|梯形丝杆|梯形絲桿", re.I)
+    lead_ax = {}
+    for x in range(N):
+        if LEAD.search(names[x]) and not re.search(r"nut|螺母|螺帽|block|座", names[x], re.I):
+            a_ = fasteners.part_axis(L, x)
+            if a_ is None:                   # threads drawn as a helix: the long axis of the part
+                V_ = np.unique(np.round(L.world_tris(x).reshape(-1, 3), 2), axis=0)
+                if len(V_) < 3:
+                    continue
+                c_ = V_.mean(0)
+                d_ = np.linalg.svd(V_ - c_, full_matrices=False)[2][0]
+                a_ = {"o": c_, "d": d_}
+            lead_ax.setdefault(uf.f(x), []).append(a_)
+    snapped = 0
+    for j in joints:
+        if j["kind"] != "R":
+            continue
+        for gq in (j["g1"], j["g2"]):
+            for a_ in lead_ax.get(gq, []):
+                d0 = np.asarray(j["d"], float) / np.linalg.norm(j["d"])
+                da = np.asarray(a_["d"], float) / np.linalg.norm(a_["d"])
+                if abs(d0 @ da) > np.cos(np.radians(20)):           # every joint of the screw on one axis
+                    da = da * np.sign(d0 @ da)
+                    o = np.asarray(a_["o"], float)
+                    p_ = o + ((np.asarray(j["p"], float) - o) @ da) * da     # nearest point on the screw axis
+                    j["p"], j["d"] = p_, da
+                    if "p2" in j:
+                        j["p2"], j["d2"] = p_.copy(), da.copy()
+                    snapped += 1
+                    break
+    if snapped:
+        log(f"lead screw joints put on the screw axis: {snapped}")
+    # the nut on a lead screw: the body it drives also slides on guides parallel to the screw (a Z carriage
+    # on its rails, a table on its guide rods).  That joint is a screw pair: turning the screw by one
+    # revolution moves the nut by the lead.  Lead from the name (T8x8, Tr8x2, SFU1605 ...) or 8 mm.
+    slide_dirs = collections.defaultdict(list)
+    for j in joints:
+        if j["kind"] == "P":
+            d_ = np.asarray(j["d"], float) / np.linalg.norm(j["d"])
+            slide_dirs[j["g1"]].append(d_)
+            slide_dirs[j["g2"]].append(d_)
+    nh = 0
+    gcount = collections.Counter(uf.f(x) for x in range(N))
+    frame_root = max(gcount, key=gcount.get) if gcount else None      # the machine frame holds the screw
+    for j in joints:
+        if j["kind"] != "R":
+            continue
+        for gs, gn in ((j["g1"], j["g2"]), (j["g2"], j["g1"])):
+            if gs not in lead_ax or gn in lead_ax or gn == frame_root:
+                continue
+            d_ = np.asarray(j["d"], float) / np.linalg.norm(j["d"])
+            if not any(abs(d_ @ e) > np.cos(np.radians(5)) for e in slide_dirs.get(gn, [])):
+                continue
+            lead = lead_of(" ".join(names[x] for x in range(N) if uf.f(x) == gs))
+            j["kind"] = "H"
+            j["pitch"] = lead / (2 * np.pi) * (1.0 if gs == j["g1"] else 1.0)
+            j["label"] = f"螺桿螺帽 lead screw（導程 {lead:g} mm）"
+            nh += 1
+            break
+    if nh:
+        log(f"lead screw nuts (screw pairs): {nh}")
+    log(f"joints {len(joints)}  resting {len(resting)}  other {len(other)}  fasteners merged {nf}")
+
+    groups = collections.defaultdict(list)
+    for x in range(NN):
+        groups[uf.f(x)].append(x)
+    for x_ in sorted(free_set):                       # tell the user when "movable" found no way to move
+        r_ = uf.f(x_)
+        if not any(r_ in (j["g1"], j["g2"]) for j in joints):
+            user_notes.append(f"{names[x_]}：找不到可轉動或滑動的圓孔／軸配合，還是無法判斷它怎麼動")
+    if free_set or fix_set or same_lists:
+        log(f"user corrections: movable {len(free_set)}, fixed {len(fix_set)}, one body {len(same_lists)}; notes {len(user_notes)}")
+    # merge duplicate joints between the same pair if they are coaxial (two bearings on one shaft etc.)
+    return dict(user_notes=user_notes, res_keys=res_keys0, merge_why=merge_why, fasteners=fast_nodes, screw_cands=screw_cands, incidental=incidental, merge_log=merge_log, uf=uf, groups=groups, joints=joints, resting=resting, other=other, bear=bear, suspect=suspect,
+                node_name=node_name, NN=NN, N=N)
+
+
+def free_small_locks(L, A, js, comp, ground, poses, Lsc, null, log=print, belts=None):
+    """A small loose part touching two big bodies (an alignment tool left in the assembly, an end-stop
+    plunger pressed by the bed) can tie them together and lock a whole axis.  A joint of such a small part
+    whose removal frees two or more motions is dropped: the part then just rides with the other body."""
+    N = A["N"]
+    groups = A["groups"]
+
+    def size(g):
+        xs = [x for x in groups[g] if x < N]
+        return float(np.linalg.norm(L.hi[xs].max(0) - L.lo[xs].min(0))) if xs else 0.0
+    nb = collections.defaultdict(list)
+    for k, j in enumerate(js):
+        nb[j["g1"]].append(k)
+        nb[j["g2"]].append(k)
+    sz = {g: size(g) for g in comp}
+    drop = set()
+    base = len(null)
+    for g in comp:
+        if g == ground or len(nb[g]) < 2 or len([x for x in groups[g] if x < N]) > 4:
+            continue
+        others = [js[k]["g2"] if js[k]["g1"] == g else js[k]["g1"] for k in nb[g]]
+        if sz[g] > 0.25 * min(sz[o] for o in others):
+            continue
+        for k in nb[g]:
+            if k in drop:
+                continue
+            trial = [j for i, j in enumerate(js) if i not in drop and i != k]
+            n2 = mobility(trial, comp, ground, poses, Lsc, belts)
+            if len(n2) >= base + 2:
+                drop.add(k)
+                base = len(n2)
+                log(f"small part no longer locks the machine: {gname(A, g)}")
+                break
+    if not drop:
+        return js, null
+    js = [j for i, j in enumerate(js) if i not in drop]
+    return js, mobility(js, comp, ground, poses, Lsc, belts)
+
+
+def mechanisms(L, A, log=print):
+    joints, groups = A["joints"], A["groups"]
+    uf_f = A["uf"].f
+    tri = lambda g: sum(len(L.mesh[L.inst[x][2]][1]) for x in groups[g] if x < A["N"])
+    adj = collections.defaultdict(set)
+    for j in joints:
+        adj[j["g1"]].add(j["g2"])
+        adj[j["g2"]].add(j["g1"])
+    # belt drives couple the bodies a belt runs over (motor pulley -> carriage, CoreXY)
+    try:
+        import belts as _belts
+        drives = _belts.detect(L, A, joints, log)
+    except Exception as e:                      # never let a belt the reader cannot follow stop the analysis
+        log(f"belt drives skipped: {type(e).__name__}: {e}")
+        drives = []
+    for bd in drives:
+        gs = sorted(bd["groups"])
+        for g_ in gs[1:]:
+            adj[gs[0]].add(g_)
+            adj[g_].add(gs[0])
+    A["belt_drives"] = drives
+    seen, mechs = set(), []
+    for g0 in list(adj):
+        if g0 in seen:
+            continue
+        comp, st = {g0}, [g0]
+        while st:
+            for q in adj[st.pop()] - comp:
+                comp.add(q)
+                st.append(q)
+        seen |= comp
+        comp = sorted(comp)
+        inside = {x for g in comp for x in groups[g]}
+        ext = collections.Counter()
+        for (i, k) in A["res_keys"]:
+            for a_, b_ in ((i, k), (k, i)):
+                if a_ in inside and b_ not in inside:
+                    ext[uf_f(a_)] += 1
+        lowy = lambda g: min(L.lo[x][1] for x in groups[g] if x < A["N"]) if any(x < A["N"] for x in groups[g]) else 1e9
+        ground = min(comp, key=lambda g: (round(lowy(g), 0), -ext[g]))   # closest to the floor (y up)
+        js = [j for j in joints if j["g1"] in comp]
+        # slides drawn a hair out of parallel (three Z rails, two Y rails) would only let the bodies move a
+        # few mm before the guides bind: rails within 1 degree of each other run exactly parallel
+        # (lead screws and the joints they turn in belong to the same set: a screw a hair off the rails
+        # pushes the bed sideways as it lifts it)
+        screws = {g_ for j in js if j["kind"] == "H" for g_ in (j["g1"], j["g2"])}
+        ps = [j for j in js if j["kind"] in ("P", "H")]
+        used = set()
+        for a_ in range(len(ps)):
+            if a_ in used:
+                continue
+            da = np.asarray(ps[a_]["d"], float)
+            grp = [a_]
+            for b_ in range(a_ + 1, len(ps)):
+                if b_ not in used and abs(da @ np.asarray(ps[b_]["d"], float)) > np.cos(np.radians(1.0)):
+                    grp.append(b_)
+            if len(grp) > 1:
+                acc = sum(np.sign(da @ np.asarray(ps[k]["d"], float)) * np.asarray(ps[k]["d"], float) for k in grp)
+                acc /= np.linalg.norm(acc)
+                for k in grp:
+                    sg = np.sign(acc @ np.asarray(ps[k]["d"], float))
+                    ps[k]["d"] = sg * acc
+                    if "d2" in ps[k]:
+                        ps[k]["d2"] = sg * acc
+                    used.add(k)
+        poses = {g: (np.eye(3), np.zeros(3)) for g in comp}
+        pts = np.vstack([j["p"] for j in js])
+        Lsc = max(np.ptp(pts, 0).max(), 50.0)
+        cs = set(comp)
+        bch = [ch for bd in drives if bd["groups"] <= cs for ch in bd["chains"]]
+        null = mobility(js, comp, ground, poses, Lsc, bch)
+        js, null = free_small_locks(L, A, js, comp, ground, poses, Lsc, null, log, bch)
+        modes = []
+        for v in null:
+            tw = v.reshape(-1, 6)
+            mag = np.linalg.norm(tw[:, :3], axis=1) * Lsc + np.linalg.norm(tw[:, 3:], axis=1)
+            modes.append([comp[k] for k in np.nonzero(mag > 1e-6 * mag.max())[0]])
+        mechs.append(dict(groups=comp, ground=ground, joints=js, dof=len(null), null=null, modes=modes, Lsc=Lsc,
+                          belts=bch, belt_parts=[bd["belt"] for bd in drives if bd["groups"] <= cs]))
+    return mechs
+
+
+def gname(A, g, k=3):
+    c = collections.Counter(A["node_name"][x].split("_默认")[0][:22] for x in A["groups"][g])
+    return "、".join(f"{n}×{m}" if m > 1 else n for n, m in c.most_common(k)) + (" …" if len(c) > k else "")
+
+
+if __name__ == "__main__":
+    L, res = load(sys.argv[1])
+    A = analyze(L, res)
+    M = mechanisms(L, A)
+    pickle.dump((A, M), open(f"{sys.argv[1]}/mech.pkl", "wb"))
+    kinds = collections.Counter(j["kind"] for j in A["joints"])
+    print("joint kinds", dict(kinds))
+    print("mechanisms", len(M), "DOF histogram", dict(collections.Counter(m["dof"] for m in M)))
+    for m in sorted(M, key=lambda m: -len(m["groups"]))[:25]:
+        print(f"\n機構: {len(m['groups'])} 群組, {len(m['joints'])} 關節, 自由度 {m['dof']}")
+        print("   固定端:", gname(A, m["ground"]))
+        for g in m["groups"]:
+            if g != m["ground"]:
+                print("   動件:", gname(A, g))

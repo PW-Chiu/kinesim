@@ -1,0 +1,321 @@
+"""Benchmark mechanisms with closed-form ground truth.
+
+Every case returns (StepWriter, truth). Geometry is built in a mechanism frame (plane XY,
+joint axes along +z, layers stacked in z), then each part gets its own origin offset and the
+whole assembly a random rigid transform G, so the solver never sees a "nice" orientation.
+
+pin_mode: 'integrated' (pin is a solid of the link), 'separate' (pin part with head + clip),
+          'missing' (only coaxial holes, like CAD files that omit pins)
+names:    'named' (realistic catalogue names) or 'anon' (part1, part2 ...)
+"""
+import numpy as np
+from .stepwriter import StepWriter
+
+
+def rand_rot(rng):
+    q = rng.normal(size=4)
+    q /= np.linalg.norm(q)
+    a, b, c, d = q
+    return np.array([[a*a+b*b-c*c-d*d, 2*(b*c-a*d), 2*(b*d+a*c)],
+                     [2*(b*c+a*d), a*a-b*b+c*c-d*d, 2*(c*d-a*b)],
+                     [2*(b*d-a*c), 2*(c*d+a*b), a*a-b*b-c*c+d*d]])
+
+
+def _frame(p0, p1):
+    """rigid transform mapping local x-axis onto segment p0->p1 (in plane z)"""
+    d = np.asarray(p1, float) - np.asarray(p0, float)
+    a = np.arctan2(d[1], d[0])
+    R = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1.0]])
+    T = np.eye(4)
+    T[:3, :3] = R
+    T[:3, 3] = [p0[0], p0[1], 0]
+    return T, np.linalg.norm(d[:2])
+
+
+class Case:
+    """one benchmark assembly: parts as lists of solids in their own *link frames*"""
+
+    def __init__(self, rng, names, family):
+        self.rng, self.names, self.family = rng, names, family
+        self.parts = []            # (key, label, frame 4x4 in mechanism coords, [solids in frame coords])
+        self.truth = {"family": family, "joints": [], "names": names}
+
+    def part(self, key, label, frame=None):
+        self.parts.append([key, label, np.eye(4) if frame is None else frame, []])
+        return self.parts[-1][3]
+
+    def write(self, path):
+        G = np.eye(4)
+        G[:3, :3] = rand_rot(self.rng)
+        G[:3, 3] = self.rng.uniform(-3000, 3000, 3)
+        self.truth["G"] = G
+        w = StepWriter()
+        placed = []
+        self.truth["part_names"] = {}
+        for n, (key, label, F, solids) in enumerate(self.parts):
+            ids = []
+            for kind, args in solids:
+                if kind == "box":
+                    ids.append(w.box(*args))
+                else:
+                    ids.append(w.tube(*args))
+            nm = label if self.names == "named" else f"part{n + 1:02d}"
+            self.truth["part_names"][key] = nm
+            pd, sr, oax = w.part(nm, ids)
+            placed.append((pd, sr, oax, G @ F))
+        w.assembly(f"bench_{self.family}", placed)
+        w.write(path)
+        # joint axes to world
+        for j in self.truth["joints"]:
+            j["p_w"] = (G[:3, :3] @ np.asarray(j["p"], float) + G[:3, 3]).tolist()
+            j["d_w"] = (G[:3, :3] @ np.asarray(j["d"], float)).tolist()
+        return self.truth
+
+
+Z = np.array([0, 0, 1.0])
+
+
+def pin_joint(case, hole_part, pin_part, p, z_hole, t, rp, c, mode, pin_from_above=True, key=None, hole_frame=None,
+              pin_frame=None, label_pin="销轴"):
+    """hole boss (tube) in hole_part around p at z_hole..z_hole+t; pin into it from the part above.
+    Solids are given in each part's frame (frames passed in)."""
+    def to(Fm, q):
+        return (np.linalg.inv(Fm) @ np.r_[q, 1])[:3]
+    hp = to(hole_frame, [p[0], p[1], z_hole])
+    case_hole = [x for x in case.parts if x[0] == hole_part][0][3]
+    case_hole.append(("tube", (hp, Z, t, 2.2 * rp, rp + c)))
+    if mode == "integrated":
+        pp = to(pin_frame, [p[0], p[1], z_hole + c])
+        case_pin = [x for x in case.parts if x[0] == pin_part][0][3]
+        case_pin.append(("tube", (pp, Z, t + 0.5 * t, rp, 0.0)))      # pin reaching up into the pin part's boss
+    elif mode == "separate":
+        k = key or f"pin_{hole_part}_{pin_part}"
+        pf = np.eye(4)
+        pf[:3, 3] = [p[0], p[1], 0.0]
+        sol = case.part(k, label_pin, pf)
+        sol.append(("tube", ([0, 0, z_hole + c], Z, 2 * t + c, rp, 0.0)))              # shank through both bosses
+        sol.append(("tube", ([0, 0, z_hole + 2 * t + 2 * c], Z, 3.0, 1.6 * rp, 0.0)))  # head resting on the upper boss
+    # 'missing': nothing
+    case.truth["joints"].append({"type": "R", "a": hole_part, "b": pin_part, "p": [p[0], p[1], z_hole], "d": Z.tolist()})
+
+
+def boss_with_pin(case, part, frame, p, z0, t, rp, mode):
+    """the moving part's own boss at p (z0..z0+t) – solid if the pin is integrated, a hole otherwise"""
+    q = (np.linalg.inv(frame) @ np.r_[p[0], p[1], z0, 1])[:3]
+    sol = [x for x in case.parts if x[0] == part][0][3]
+    if mode == "integrated":
+        sol.append(("tube", (q, Z, t, 2.2 * rp, 0.0)))
+    else:
+        sol.append(("tube", (q, Z, t, 2.2 * rp, rp + 0.0)))
+
+
+def bar(case, part, frame, length, z0, t, w, r_boss):
+    sol = [x for x in case.parts if x[0] == part][0][3]
+    sol.append(("box", ([0.7 * r_boss, -w, z0], [length - 0.7 * r_boss, w, z0 + t])))
+
+
+# =====================================================================  families
+def four_bar(rng, names="named", mode="integrated", c=0.05):
+    a = rng.uniform(30, 45)        # crank
+    d = rng.uniform(110, 140)      # ground
+    b = rng.uniform(115, 150)      # coupler
+    cc = rng.uniform(80, 105)      # rocker
+    # Grashof crank-rocker check: s + l <= p + q, crank shortest
+    s, l = min(a, b, cc, d), max(a, b, cc, d)
+    assert a == s and s + l <= a + b + cc + d - s - l
+    t, rp, w = 10.0, 6.0, 7.0
+    case = Case(rng, names, "four_bar")
+    O2, O4 = np.array([0.0, 0, 0]), np.array([d, 0, 0])
+    th2 = np.radians(rng.uniform(40, 80))
+    A = O2 + a * np.array([np.cos(th2), np.sin(th2), 0])
+    # rocker angle from circle intersection (open configuration)
+    th4 = solve_fourbar(a, b, cc, d, th2)
+    B = O4 + cc * np.array([np.cos(th4), np.sin(th4), 0])
+    case.part("ground", "底座")
+    gnd = case.parts[0][3]
+    gnd.append(("box", ([-40, -60, -12], [d + 40, 60, 0])))
+    Fc, _ = _frame(O2, A)
+    case.part("crank", "曲柄", Fc)
+    Fk, _ = _frame(A, B)
+    case.part("coupler", "连杆", Fk)
+    Fr, _ = _frame(O4, B)
+    case.part("rocker", "摇杆", Fr)
+    z1, z2 = t + c, 2 * (t + c)
+    # crank: boss at O2 (pin into ground), boss with hole at A
+    bar(case, "crank", Fc, a, z1, t, w, 2.2 * rp)
+    boss_with_pin(case, "crank", Fc, O2, z1, t, rp, mode)
+    pin_joint(case, "ground", "crank", O2, 0.0, t, rp, c, mode, hole_frame=np.eye(4), pin_frame=Fc)
+    bar(case, "rocker", Fr, cc, z1, t, w, 2.2 * rp)
+    boss_with_pin(case, "rocker", Fr, O4, z1, t, rp, mode)
+    pin_joint(case, "ground", "rocker", O4, 0.0, t, rp, c, mode, hole_frame=np.eye(4), pin_frame=Fr)
+    bar(case, "coupler", Fk, b, z2, t, w, 2.2 * rp)
+    boss_with_pin(case, "coupler", Fk, A, z2, t, rp, mode)
+    pin_joint(case, "crank", "coupler", A, z1, t, rp, c, mode, hole_frame=Fc, pin_frame=Fk)
+    boss_with_pin(case, "coupler", Fk, B, z2, t, rp, mode)
+    pin_joint(case, "rocker", "coupler", B, z1, t, rp, c, mode, hole_frame=Fr, pin_frame=Fk)
+    case.truth.update(dof=1, input=("ground", "crank", O2.tolist()), output=("ground", "rocker", O4.tolist()),
+                      params=dict(a=a, b=b, c=cc, d=d, th2=th2, th4=th4), kind="angle")
+    return case
+
+
+def solve_fourbar(a, b, c, d, th2, branch=+1):
+    """rocker angle (open branch) for crank angle th2, ground along +x from O2 to O4"""
+    A = np.array([a * np.cos(th2), a * np.sin(th2)])
+    O4 = np.array([d, 0.0])
+    D = np.linalg.norm(A - O4)
+    # B is at distance c from O4 and b from A
+    ang = np.arctan2(A[1] - O4[1], A[0] - O4[0])
+    cosg = (c * c + D * D - b * b) / (2 * c * D)
+    g = np.arccos(np.clip(cosg, -1, 1))
+    return ang - branch * g
+
+
+def slider_crank(rng, names="named", mode="integrated", c=0.05):
+    r = rng.uniform(30, 45)
+    l = rng.uniform(120, 160)
+    e = 0.0
+    t, rp, w = 10.0, 6.0, 7.0
+    case = Case(rng, names, "slider_crank")
+    O = np.array([0.0, 0, 0])
+    th = np.radians(rng.uniform(30, 70))
+    A = O + r * np.array([np.cos(th), np.sin(th), 0])
+    x = r * np.cos(th) + np.sqrt(l * l - (r * np.sin(th) - e) ** 2)
+    P = np.array([x, e, 0])
+    case.part("ground", "底座")
+    g = case.parts[0][3]
+    g.append(("box", ([-40, -60, -12], [l + r + 120, 60, 0])))
+    hw, sh = 18.0, 26.0                                   # slider half width, slider length/2
+    g.append(("box", ([r + 20, e + hw + c, 0], [l + r + 110, e + hw + c + 8, t * 0.6])))     # rail walls
+    g.append(("box", ([r + 20, e - hw - c - 8, 0], [l + r + 110, e - hw - c, t * 0.6])))
+    Fc, _ = _frame(O, A)
+    case.part("crank", "曲柄", Fc)
+    Fk, _ = _frame(A, P)
+    case.part("conrod", "连杆", Fk)
+    Fs = np.eye(4)
+    Fs[:3, 3] = P
+    case.part("slider", "滑块", Fs)
+    z1, z2 = t + c, 2 * (t + c)
+    bar(case, "crank", Fc, r, z1, t, w, 2.2 * rp)
+    boss_with_pin(case, "crank", Fc, O, z1, t, rp, mode)
+    pin_joint(case, "ground", "crank", O, 0.0, t, rp, c, mode, hole_frame=np.eye(4), pin_frame=Fc)
+    sl = [x for x in case.parts if x[0] == "slider"][0][3]
+    sl.append(("box", ([-sh, -hw, c], [sh, hw, z1])))      # sits on the plate, between the walls
+    bar(case, "conrod", Fk, l, z2, t, w, 2.2 * rp)
+    boss_with_pin(case, "conrod", Fk, A, z2, t, rp, mode)
+    pin_joint(case, "crank", "conrod", A, z1, t, rp, c, mode, hole_frame=Fc, pin_frame=Fk)
+    boss_with_pin(case, "conrod", Fk, P, z2, t, rp, mode)
+    pin_joint(case, "slider", "conrod", P, z1, t, rp, c, mode, hole_frame=Fs, pin_frame=Fk)
+    case.truth["joints"].append({"type": "P", "a": "ground", "b": "slider", "p": P.tolist(), "d": [1, 0, 0]})
+    case.truth.update(dof=1, input=("ground", "crank", O.tolist()), output=("ground", "slider", [1, 0, 0]),
+                      params=dict(r=r, l=l, e=e, th=th, x=x), kind="slide")
+    return case
+
+
+def hinge_stop(rng, names="named", mode="integrated", c=0.05):
+    L = rng.uniform(120, 180)
+    t, rp, w = 10.0, 7.0, 9.0
+    rs = 8.0
+    R0 = rng.uniform(0.55, 0.8) * L
+    phi_hi = np.radians(rng.uniform(35, 70))
+    phi_lo = -np.radians(rng.uniform(35, 70))
+    case = Case(rng, names, "hinge_stop")
+    case.part("ground", "底座")
+    g = case.parts[0][3]
+    g.append(("box", ([-L - 30, -L - 30, -12], [L + 30, L + 30, 0])))
+    z1 = t + c
+    for ph in (phi_hi, phi_lo):
+        q = R0 * np.array([np.cos(ph), np.sin(ph), 0])
+        g.append(("tube", ([q[0], q[1], 0.0], Z, z1 + t + 5, rs, 0.0)))       # stop posts
+    case.part("arm", "摆臂")
+    bar(case, "arm", np.eye(4), L, z1, t, w, 2.2 * rp)
+    boss_with_pin(case, "arm", np.eye(4), [0, 0, 0], z1, t, rp, mode)
+    pin_joint(case, "ground", "arm", [0, 0, 0], 0.0, t, rp, c, mode, hole_frame=np.eye(4), pin_frame=np.eye(4))
+    lim_hi = np.degrees(phi_hi - np.arcsin((w + rs) / R0))
+    lim_lo = np.degrees(phi_lo + np.arcsin((w + rs) / R0))
+    case.truth.update(dof=1, input=("ground", "arm", [0, 0, 0]), kind="limit_angle",
+                      limits=(lim_lo, lim_hi), params=dict(L=L, R0=R0))
+    return case
+
+
+def slider_stop(rng, names="named", c=0.05):
+    t = 10.0
+    gap = rng.uniform(30, 90)
+    case = Case(rng, names, "slider_stop")
+    case.part("ground", "导轨底座")
+    g = case.parts[0][3]
+    g.append(("box", ([0, -40, -12], [300, 40, 0])))
+    g.append(("box", ([0, 20 + c, 0], [300, 30 + c, 20])))
+    g.append(("box", ([0, -30 - c, 0], [300, -20 - c, 20])))
+    x1 = 120.0
+    g.append(("box", ([x1 + 40 + gap, -10, 0], [x1 + 50 + gap, 10, 15])))     # stop inside the rail
+    case.part("block", "滑块")
+    b = case.parts[1][3]
+    b.append(("box", ([x1, -20, c], [x1 + 40, 20, 18])))
+    case.truth["joints"].append({"type": "P", "a": "ground", "b": "block", "p": [x1 + 20, 0, 10], "d": [1, 0, 0]})
+    case.truth.update(dof=1, input=("ground", "block", [1, 0, 0]), kind="limit_slide", limits=(None, gap))
+    return case
+
+
+FAMILIES = {"four_bar": four_bar, "slider_crank": slider_crank, "hinge_stop": hinge_stop, "slider_stop": slider_stop}
+
+
+def cylinder_lever(rng, names="named", mode="integrated", c=0.05):
+    """pneumatic cylinder (barrel pinned to ground, rod pinned to a lever pinned to ground)"""
+    t, rp, w = 10.0, 6.0, 7.0
+    Rq = rng.uniform(90, 130)              # lever: pivot O -> rod pin Q
+    th0 = np.radians(rng.uniform(60, 100))
+    O = np.array([0.0, 0, 0])
+    Q = O + Rq * np.array([np.cos(th0), np.sin(th0), 0])
+    P1 = np.array([rng.uniform(260, 320), rng.uniform(-40, 40), 0])
+    u = (Q - P1) / np.linalg.norm(Q - P1)
+    L0 = np.linalg.norm(Q - P1)
+    R_b, r_r = 16.0, 7.0
+    case = Case(rng, names, "cylinder_lever")
+    case.part("ground", "底座")
+    g = case.parts[0][3]
+    lo = np.minimum(O, np.minimum(P1, Q)) - 60
+    hi = np.maximum(O, np.maximum(P1, Q)) + 60
+    g.append(("box", ([lo[0], lo[1], -12], [hi[0], hi[1], 0])))
+    z1, z2 = t + c, 2 * (t + c)
+    g.append(("tube", ([P1[0], P1[1], 0.0], Z, z1, 2.2 * rp, 0.0)))        # pillar under the barrel lug
+    Fl, _ = _frame(O, Q)
+    case.part("lever", "摆臂", Fl)
+    Fb, _ = _frame(P1, Q)
+    case.part("barrel", "SC32X100_c", Fb)
+    Fr, _ = _frame(P1, Q)
+    case.part("rod", "SC-32x100_r", Fr)
+    bar(case, "lever", Fl, Rq, z1, t, w, 2.2 * rp)
+    boss_with_pin(case, "lever", Fl, O, z1, t, rp, mode)
+    pin_joint(case, "ground", "lever", O, 0.0, t, rp, c, mode, hole_frame=np.eye(4), pin_frame=Fl)
+    # barrel: clevis boss at P1 (layer 2) pinned into the ground lug (layer 1), tube along u above it
+    boss_with_pin(case, "barrel", Fb, P1, z2, t, rp, mode)
+    pin_joint(case, "ground", "barrel", P1, z1, t, rp, c, mode, hole_frame=np.eye(4), pin_frame=Fb)
+    zc = z2 + R_b + c
+    Lb = 0.55 * L0
+    bsol = [x for x in case.parts if x[0] == "barrel"][0][3]
+    bsol.append(("tube", ([2.2 * rp + 2, 0, zc], [1, 0, 0], Lb, R_b, r_r + c)))
+    bsol.append(("box", ([0, -8, z2 + t - 1], [2.2 * rp + 3, 8, zc])))     # web from clevis to tube
+    # rod: sliding in the bore, eye at Q (layer 2) pinned into the lever (layer 1)
+    rsol = [x for x in case.parts if x[0] == "rod"][0][3]
+    rod0 = 2.2 * rp + 12
+    rod1 = L0 - 2.2 * rp - 2
+    rsol.append(("tube", ([rod0, 0, zc], [1, 0, 0], rod1 - rod0, r_r, 0.0)))
+    rsol.append(("box", ([rod1 - 1, -6, z2 + t - 1], [L0 + 2, 6, zc + 3])))    # block down to the eye
+    boss_with_pin(case, "rod", Fr, Q, z2, t, rp, mode)
+    pin_joint(case, "lever", "rod", Q, z1, t, rp, c, mode, hole_frame=Fl, pin_frame=Fr)
+    case.truth["joints"].append({"type": "P", "a": "barrel", "b": "rod", "p": ((P1 + Q) / 2).tolist(), "d": u.tolist()})
+    D = np.linalg.norm(P1 - O)
+    case.truth.update(dof=1, input=("barrel", "rod", u.tolist()), output=("ground", "lever", O.tolist()), kind="stroke",
+                      params=dict(Rq=Rq, D=D, L0=L0, th0=th0, phiP=np.arctan2(P1[1] - O[1], P1[0] - O[0])))
+    return case
+
+
+def lever_angle(prm, L):
+    """lever angle for cylinder length L (same branch as th0)"""
+    Rq, D, phiP, th0 = prm["Rq"], prm["D"], prm["phiP"], prm["th0"]
+    g = np.arccos(np.clip((Rq * Rq + D * D - L * L) / (2 * Rq * D), -1, 1))
+    sgn = np.sign(np.sin(th0 - phiP)) or 1.0
+    return phiP + sgn * g
+
+
+FAMILIES["cylinder_lever"] = cylinder_lever
