@@ -28,47 +28,82 @@ os.makedirs(JOBS, exist_ok=True)
 I18N = r"""
 const LANG_KEY='kinesim_lang';
 let LANG=(()=>{try{return localStorage.getItem(LANG_KEY)||'en'}catch(e){return 'en'}})();
-const STAGE_EN={"讀取 STEP、網格化":"Reading STEP & meshing","接觸偵測":"Detecting contacts","辨識機構":"Recognizing mechanisms",
- "掃描所有可動部件":"Sweeping all moving parts","產生預覽":"Building preview","完成":"Done","排隊中":"Queued"};
-function stageText(s){s=String(s||'');if(LANG!=='en')return s;if(STAGE_EN[s])return STAGE_EN[s];
- if(s.startsWith('失敗'))return 'Failed'+s.slice(2).replace(/^：/,': ').replace('上次程式關閉時中斷，請重新拖入檔案','interrupted when the app last closed; please drop the file in again');return s}
+function stageText(s){s=String(s||'');return window.KS?KS.stage(s):s}
+function trText(s){return LANG==='en'&&window.KS?KS.tr(s):s}
 function t(k){return (T[LANG]&&T[LANG][k])||T.zh[k]||k}
 function applyLang(){document.documentElement.lang=LANG==='en'?'en':'zh-Hant';
  document.querySelectorAll('[data-t]').forEach(e=>e.textContent=t(e.dataset.t));
  document.querySelectorAll('[data-th]').forEach(e=>e.innerHTML=t(e.dataset.th));
  document.title=t('title');const b=document.getElementById('lang');if(b)b.textContent=LANG==='en'?'中文':'English';
  if(typeof onLang==='function')onLang()}
-function toggleLang(){LANG=LANG==='en'?'zh':'en';try{localStorage.setItem(LANG_KEY,LANG)}catch(e){}applyLang()}
+function toggleLang(){LANG=LANG==='en'?'zh':'en';try{localStorage.setItem(LANG_KEY,LANG)}catch(e){}if(window.KS)KS.set(LANG);applyLang()}
 """
 
-LANG_BTN = ('<button id="lang" onclick="toggleLang()" title="Language / 語言" style="position:fixed;top:12px;right:12px;'
-            'border:1px solid #d0d5dd;background:#fff;border-radius:8px;padding:5px 12px;cursor:pointer;font-size:13px;'
-            'color:#1d2330;box-shadow:0 1px 4px rgba(0,0,0,.08)">中文</button>')
+TOPBAR = ('<div class="top"><a class="logo" href="/"><span class="lm">◆</span> KineSim</a>'
+          '<button id="lang" onclick="toggleLang()" title="Language / 語言">中文</button></div>')
+BASE_CSS = ('body{font-family:-apple-system,"Segoe UI","PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;background:#f4f5f7;margin:0;color:#1d2330}'
+            '.top{display:flex;align-items:center;justify-content:space-between;padding:10px 20px;background:#111827}'
+            '.logo{font-weight:700;font-size:17px;color:#f9fafb;text-decoration:none}.lm{color:#60a5fa}'
+            '#lang{border:0;background:#374151;border-radius:8px;padding:5px 12px;cursor:pointer;font-size:13px;color:#e5e7eb;font-weight:600}'
+            'a{color:#2563eb;text-decoration:none}.mute{color:#6b7280;font-size:13px}')
 
 PAGE = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>KineSim</title>
-<style>body{font-family:-apple-system,"Segoe UI","PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;background:#f4f5f7;margin:0;color:#1d2330}
-.wrap{max-width:760px;margin:40px auto;padding:0 16px}.card{background:#fff;border-radius:14px;box-shadow:0 2px 10px rgba(0,0,0,.07);padding:22px;margin-bottom:16px}
-#drop{border:2px dashed #b9c0cc;border-radius:12px;padding:38px;text-align:center;color:#6b7280;cursor:pointer}
-#drop.on{border-color:#3b82f6;color:#3b82f6}a{color:#2563eb;text-decoration:none}.job{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #eef0f3;font-size:14px}
-.mute{color:#6b7280;font-size:13px}</style></head><body>""" + LANG_BTN + """<div class="wrap">
-<div class="card"><h2 style="margin-top:0" data-t="h">Motion assessment</h2><p class="mute" data-t="intro"></p>
-<div id="drop"><span data-t="drop"></span><input id="f" type="file" accept=".step,.stp,.STEP,.STP" hidden></div>
-<div class="mute" style="margin-top:12px;display:flex;gap:14px;flex-wrap:wrap;align-items:center"><span data-t="dyn"></span>
-<label><span data-t="mass"></span> <input id="mass" type="number" value="230" min="1" step="1" style="width:70px"> kg</label>
-<label><span data-t="mu"></span> <input id="mu" type="number" value="0.25" min="0" max="1.5" step="0.01" style="width:60px"></label>
-<span data-t="hint"></span></div>
-<p id="msg" class="mute"></p></div><div class="card"><h3 style="margin-top:0" data-t="jobs">Analyses</h3><div id="jobs" class="mute" data-t="none"></div></div></div>
-<script>""" + I18N + """
-const T={en:{title:'KineSim - Motion assessment',h:'Motion assessment',
- intro:'Upload a STEP file. KineSim finds every moving part, sweeps its full range of motion and checks for interference, then marks the problems with red dots in a 3D preview. Everything is computed on this computer.',
- drop:'Drop a .step / .stp file here, or click to choose one',dyn:'Dynamics:',mass:'Workpiece mass',mu:'Friction coefficient',
- hint:'(a full 200 L drum is about 230 kg; HDPE drum on steel is about 0.2-0.3)',jobs:'Analyses',none:'(none yet)',
- uploading:'Uploading... ',del:'Delete',sure:'Delete for sure?',cant:'Cannot delete'},
-zh:{title:'KineSim 運動評估',h:'運動評估',
- intro:'上傳 STEP 檔，系統會自動辨識所有可動部件、掃描整個運動範圍並檢查干涉，完成後在 3D 預覽中以紅點標出問題位置。全部在本機計算。',
- drop:'把 .step / .stp 檔拖到這裡，或點一下選擇檔案',dyn:'動力學參數：',mass:'工件質量',mu:'摩擦係數',
- hint:'（200 L 滿桶約 230 kg；HDPE 塑膠桶對鋼約 0.2–0.3）',jobs:'分析紀錄',none:'（尚無）',
+<style>""" + BASE_CSS + """
+.wrap{max-width:1180px;margin:24px auto;padding:0 20px;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:18px;align-items:start}
+@media(max-width:860px){.wrap{grid-template-columns:1fr}}
+.card{background:#fff;border-radius:14px;box-shadow:0 2px 10px rgba(0,0,0,.07);padding:24px}
+h1{font-size:24px;margin:0 0 6px}.lead{color:#4b5563;font-size:15px;margin:0 0 18px;line-height:1.5}
+#drop{border:2px dashed #93c5fd;background:#eff6ff;border-radius:12px;padding:44px 20px;text-align:center;color:#1d4ed8;cursor:pointer;font-size:15px}
+#drop.on{border-color:#2563eb;background:#dbeafe}.big{font-size:34px;display:block;margin-bottom:6px}
+.btn{display:inline-block;margin-top:12px;background:#2563eb;color:#fff;border:0;border-radius:8px;padding:8px 18px;font-size:14px;font-weight:600;cursor:pointer}
+.facts{margin-top:12px;font-size:13px;color:#4b5563;display:flex;gap:16px;flex-wrap:wrap}.facts span:before{content:'✓ ';color:#16a34a;font-weight:700}
+details.adv{margin-top:14px;font-size:13px;color:#4b5563}details.adv summary{cursor:pointer;color:#374151;font-weight:600}
+.advb{display:flex;gap:18px;flex-wrap:wrap;margin-top:10px}.advb label{display:flex;flex-direction:column;gap:4px}.advb small{color:#9ca3af}
+#jobs{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px;margin-top:12px}
+.jt{position:relative;display:block;border:1px solid #e5e7eb;border-radius:12px;padding:12px 12px 10px;color:#1d2330;background:#fff}.jt:hover{box-shadow:0 2px 10px rgba(0,0,0,.08)}
+.jt .n{font-weight:600;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-right:18px}
+.jt .v{font-size:30px;font-weight:700;line-height:1.25;margin-top:4px}.jt .d{font-size:12.5px;color:#6b7280}.jt .m{font-size:11.5px;color:#9ca3af;margin-top:4px}
+.jt.red{border-color:#fecaca}.jt.red .v{color:#dc2626}.jt.ok{border-color:#bbf7d0}.jt.ok .v{color:#16a34a}.jt.run{border-color:#bfdbfe}.jt.bad .v{color:#9ca3af;font-size:22px}
+.pb{height:6px;background:#e5e7eb;border-radius:3px;margin:14px 0 8px}.pb div{height:100%;background:#2563eb;border-radius:3px}
+.del{position:absolute;top:8px;right:8px;border:0;background:transparent;color:#9ca3af;cursor:pointer;font-size:14px;padding:0 4px;border-radius:5px}.del:hover{color:#dc2626}
+.del.sure{background:#dc2626;color:#fff;font-size:11.5px;padding:2px 6px}
+.empty{grid-column:1/-1}.tips{display:grid;gap:10px;margin-top:12px}
+.tip{background:#f8fafc;border:1px solid #eef0f3;border-radius:10px;padding:10px 12px;font-size:13px;color:#4b5563}.tip b{display:block;color:#1d2330;margin-bottom:2px}
+</style></head><body>""" + TOPBAR + """<div class="wrap">
+<div class="card"><h1 data-t="h"></h1><p class="lead" data-t="intro"></p>
+<div id="drop"><span class="big">⇪</span><span data-t="drop"></span><br><button class="btn" data-t="browse" type="button"></button>
+<input id="f" type="file" accept=".step,.stp,.STEP,.STP" hidden></div>
+<div class="facts"><span data-t="f1"></span><span data-t="f2"></span></div>
+<details class="adv"><summary data-t="adv"></summary><div class="mute" style="margin-top:6px" data-t="advnote"></div>
+<div class="advb"><label><span data-t="mass"></span><span><input id="mass" type="number" value="230" min="1" step="1" style="width:80px"> kg</span><small data-t="massh"></small></label>
+<label><span data-t="mu"></span><input id="mu" type="number" value="0.25" min="0" max="1.5" step="0.01" style="width:80px"><small data-t="muh"></small></label></div></details>
+<p id="msg" class="mute"></p></div>
+<div class="card"><h3 style="margin:0" data-t="jobs"></h3><div id="jobs"></div></div></div>
+<script src="/i18n.js"></script><script>""" + I18N + """
+const T={en:{title:'KineSim - Check assembly motion & collisions',h:'Check Assembly Motion & Collisions',
+ intro:'Drop a 3D STEP file. KineSim automatically detects moving parts, sweeps their full travel, and highlights collisions.',
+ drop:'Drag & drop a .step or .stp assembly here',browse:'Browse File',
+ adv:'Advanced: Workpiece Load & Friction (Optional)',advnote:'Only needed when simulating heavy workpieces being gripped or flipped.',
+ mass:'Workpiece Mass',massh:'e.g. a full 200 L drum is about 230 kg',mu:'Friction Coefficient',muh:'e.g. HDPE on steel: 0.2–0.3',
+ jobs:'Recent Checks',empty:'No checks yet — drop a STEP assembly above to start.',
+ tip1:'Export as an assembly',tip1d:'A single-part file has no moving mechanisms to check.',
+ tip2:'Standard formats',tip2d:'.step / .stp (AP203 / AP214).',
+ tip3:'100% local & private',tip3d:'Everything is computed on this PC; files never leave it.',
+ f1:'100% local — files never leave this PC',f2:'STEP AP203 / AP214',
+ coll:'external collision(s)',clear:'No external collisions',warn:'{n} to review',run:'Checking',failed:'Failed',fin:'Done — open the 3D view',
+ uploading:'Uploading… ',del:'Delete',sure:'Delete for sure?',cant:'Cannot delete'},
+zh:{title:'KineSim 組立件運動與碰撞檢查',h:'組立件運動與碰撞檢查',
+ intro:'拖入 3D STEP 組立檔，自動辨識可動機構、掃描完整行程並標出碰撞位置。',
+ drop:'將 .step 或 .stp 組立檔拖曳至此',browse:'選擇檔案',
+ adv:'進階設定：工件負載與摩擦係數（選填）',advnote:'僅在模擬「夾爪夾持或翻轉重型工件」時需要調整。',
+ mass:'工件質量',massh:'例：200 L 滿桶約 230 kg',mu:'摩擦係數',muh:'例：HDPE 塑膠桶對鋼約 0.2–0.3',
+ jobs:'最近檢查紀錄',empty:'尚無檢查紀錄 — 將上方的 STEP 組立檔拖入即可開始。',
+ tip1:'請匯出為組立件',tip1d:'單一零件檔沒有可動機構可以檢查。',
+ tip2:'支援標準格式',tip2d:'.step / .stp（AP203 / AP214）。',
+ tip3:'完全本機運算',tip3d:'全部在這台電腦上計算，檔案絕不上傳雲端。',
+ f1:'完全本機運算，檔案不上傳',f2:'支援 STEP AP203 / AP214',
+ coll:'處外部碰撞',clear:'無外部碰撞',warn:'{n} 項待確認',run:'檢查中',failed:'失敗',fin:'已完成，開啟 3D 檢視',
  uploading:'上傳中… ',del:'刪除',sure:'確定刪除？',cant:'無法刪除'}};
 const d=document.getElementById('drop'),f=document.getElementById('f'),msg=document.getElementById('msg');
 d.onclick=()=>f.click();d.ondragover=e=>{e.preventDefault();d.classList.add('on')};d.ondragleave=()=>d.classList.remove('on');
@@ -77,60 +112,95 @@ async function up(file){if(!file)return;msg.textContent=t('uploading')+file.name
  const r=await fetch('/upload',{method:'POST',headers:{'X-Filename':encodeURIComponent(file.name),
    'X-Mass':document.getElementById('mass').value,'X-Mu':document.getElementById('mu').value},body:file});const j=await r.json();location.href='/job/'+j.id+'/';}
 let JOBS=[];
-function draw(){if(!JOBS.length)return;
- const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
- document.getElementById('jobs').innerHTML=JOBS.map(j=>`<div class="job"><a href="/job/${j.id}/">${esc(j.name)}</a><span>${esc(stageText(j.stage))}　${j.mb||0} MB　<button class="del" data-id="${j.id}" style="border:1px solid #d0d5dd;background:#fff;border-radius:6px;padding:2px 8px;cursor:pointer">${t('del')}</button></span></div>`).join('');
- document.querySelectorAll('.del').forEach(b=>b.onclick=async()=>{
-  if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent=t('sure');b.style.background='#dc2626';b.style.color='#fff';setTimeout(()=>{b.dataset.sure='';b.textContent=t('del');b.style.background='#fff';b.style.color='';},4000);return;}
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+// one tile per check: the answer in one big number
+function tile(j){const st=String(j.stage||''),c=j.counts||{},w=(c.workpiece||0)+(c.limit||0);let cls,body;
+ if(st.startsWith('失敗')){cls='bad';body=`<div class="v">${t('failed')}</div><div class="d" title="${esc(stageText(st))}">${esc(stageText(st)).slice(0,60)}</div>`}
+ else if(st!=='完成'){cls='run';const p=Math.round(j.pct||0);body=`<div class="pb"><div style="width:${p}%"></div></div><div class="d">${t('run')} ${p}% · ${esc(stageText(st))}</div>`}
+ else if(!j.counts){cls='ok';body=`<div class="v">✔</div><div class="d">${t('fin')}</div>`}
+ else if(c.interference){cls='red';body=`<div class="v">${c.interference}</div><div class="d">${t('coll')}${w?' · '+t('warn').replace('{n}',w):''}</div>`}
+ else{cls='ok';body=`<div class="v">0</div><div class="d">${t('clear')}${w?' · '+t('warn').replace('{n}',w):''}</div>`}
+ return `<a class="jt ${cls}" href="/job/${j.id}/" title="${esc(j.name)}"><div class="n">${esc(j.name)}</div>${body}<div class="m">${j.mb||0} MB</div><button class="del" data-id="${j.id}" title="${t('del')}">✕</button></a>`}
+function draw(){const box=document.getElementById('jobs');
+ if(!JOBS.length){box.innerHTML=`<div class="empty mute">${t('empty')}<div class="tips">`+[1,2,3].map(i=>`<div class="tip"><b>${t('tip'+i)}</b>${t('tip'+i+'d')}</div>`).join('')+'</div></div>';return}
+ box.innerHTML=JOBS.map(tile).join('');
+ document.querySelectorAll('.del').forEach(b=>b.onclick=async e=>{e.preventDefault();e.stopPropagation();
+  if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent=t('sure');b.classList.add('sure');setTimeout(()=>{b.dataset.sure='';b.textContent='✕';b.classList.remove('sure');},4000);return;}
   const r=await (await fetch('/job/'+b.dataset.id+'/delete',{method:'POST'})).json();
-  if(!r.ok){b.textContent=r.error||t('cant');return;} JOBS=JOBS.filter(x=>x.id!==b.dataset.id);b.closest('.job').remove();});}
+  if(!r.ok){b.textContent=trText(r.error)||t('cant');return;} JOBS=JOBS.filter(x=>x.id!==b.dataset.id);draw();});}
 const onLang=draw;
-async function list(){const r=await fetch('/jobs');JOBS=await r.json();draw()}
+async function list(){try{const r=await fetch('/jobs');JOBS=await r.json();draw()}catch(e){}
+ if(JOBS.some(j=>j.stage!=='完成'&&!String(j.stage||'').startsWith('失敗')))setTimeout(list,2000)}
+document.querySelector('.btn').onclick=e=>{e.stopPropagation();f.click()};
 applyLang();list();</script></body></html>"""
 
 PROGRESS = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Analyzing...</title><style>body{font-family:"Segoe UI","Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;background:#f4f5f7;margin:0;color:#1d2330}
-.c{max-width:720px;margin:48px auto;background:#fff;border-radius:14px;padding:26px 28px;box-shadow:0 2px 10px rgba(0,0,0,.07)}
-h3{margin:0 0 4px}.sub{color:#6b7280;font-size:14px;margin-bottom:18px}
-.bar{height:14px;background:#e8ebf0;border-radius:7px;overflow:hidden}.fill{height:100%;width:0;background:repeating-linear-gradient(-45deg,#2563eb 0 12px,#3b82f6 12px 24px);background-size:34px 34px;animation:mv 1s linear infinite;transition:width .6s}@keyframes mv{to{background-position:34px 0}}.fill.end{animation:none}@keyframes sp{to{transform:rotate(360deg)}}.spin{display:inline-block;animation:sp 1.6s linear infinite}
-.row{display:flex;justify-content:space-between;font-size:14px;margin:8px 0 18px;color:#374151}.pct{font-weight:700;font-size:16px;color:#1d2330}
-ol{list-style:none;padding:0;margin:0 0 16px}li{padding:7px 0;font-size:15px;display:flex;gap:10px;align-items:center;color:#9ca3af}
-li.done{color:#16a34a}li.cur{color:#1d2330;font-weight:600}.ic{width:20px;text-align:center}
-.det{font-size:13px;color:#4b5563;background:#f6f7f9;border-radius:8px;padding:8px 10px;min-height:18px}
+<title>Analyzing...</title><style>""" + BASE_CSS + """
+.c{max-width:760px;margin:28px auto;background:#fff;border-radius:14px;padding:24px 28px;box-shadow:0 2px 10px rgba(0,0,0,.07)}
+.back{font-size:14px;display:inline-block;margin-bottom:6px}.hd{display:flex;justify-content:space-between;gap:16px;align-items:flex-start}
+h3{margin:0 0 2px;font-size:20px}.sub{color:#6b7280;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pct{font-size:34px;font-weight:700;color:#2563eb;text-align:right;line-height:1.1}#time{font-size:12.5px;color:#6b7280;text-align:right;white-space:nowrap}
+.segs{display:flex;gap:6px;margin:20px 0 16px}.seg{flex:1;text-align:center;font-size:12.5px;color:#9ca3af}
+.seg .b{height:8px;border-radius:4px;background:#e5e7eb;margin-bottom:7px;overflow:hidden}.seg .b div{height:100%;background:#2563eb;transition:width .6s}
+.seg.done{color:#16a34a}.seg.done .b{background:#16a34a}.seg.cur{color:#1d2330;font-weight:700}
+.det{font-size:13px;color:#374151;background:#f6f7f9;border-radius:8px;padding:9px 12px;min-height:18px}
+.tipc{margin-top:12px;font-size:13px;color:#1e40af;background:#eff6ff;border-radius:8px;padding:8px 12px}
 details{margin-top:14px}summary{cursor:pointer;color:#6b7280;font-size:13px}pre{white-space:pre-wrap;font-size:12px;color:#374151;max-height:40vh;overflow:auto}
-.err{color:#dc2626;font-weight:600}a{color:#2563eb}</style></head><body>""" + LANG_BTN + """<div class="c">
-<h3 id="h" data-t="busy">Analyzing...</h3><div class="sub" id="sub"></div>
-<div class="bar"><div class="fill" id="fill"></div></div>
-<div class="row"><span class="pct" id="pct">0%</span><span id="time"></span></div>
-<ol id="steps"></ol><div class="det" id="det"></div>
-<details><summary data-t="log">Detailed log</summary><pre id="log"></pre></details>
-<p><a href="/" data-t="home">← Home</a><span data-t="bg"></span></p></div><script>""" + I18N + """
-const T={en:{title:'Analyzing...',busy:'Analyzing...',log:'Detailed log',home:'← Home',bg:' (the analysis keeps running in the background)',
- done:'Done, opening the preview...',failed:'The analysis failed; please send a screenshot of the detailed log',queued:'Queued',
- el:'Elapsed ',eta:'   about {} left in this stage',min:'{m} min {s} s',sec:'{s} s'},
-zh:{title:'分析中…',busy:'分析中…',log:'詳細紀錄',home:'← 回首頁',bg:'（分析會在背景繼續）',
- done:'完成，正在開啟預覽…',failed:'分析失敗，請把詳細紀錄截圖回報',queued:'排隊中',
- el:'已經過 ',eta:'　本階段預估剩餘 {}',min:'{m} 分 {s} 秒',sec:'{s} 秒'}};
+.err{color:#dc2626;font-weight:600}</style></head><body>""" + TOPBAR + """<div class="c">
+<a class="back" href="/" data-t="home"></a>
+<div class="hd"><div style="min-width:0"><h3 id="h" data-t="busy"></h3><div class="sub" id="sub"></div></div><div><div class="pct" id="pct">0%</div><div id="time"></div></div></div>
+<div class="segs" id="steps"></div><div class="det" id="det"></div>
+<div class="tipc" id="tipc" data-t="tip"></div>
+<details><summary data-t="log"></summary><pre id="log"></pre></details></div>
+<script src="/i18n.js"></script><script>""" + I18N + """
+const T={en:{title:'Analyzing...',busy:'Analyzing Assembly Motion...',log:'View Technical Log',home:'← Back to Home (keeps running in the background)',
+ done:'Done — opening the 3D preview...',failed:'The check failed. Please send a screenshot of the technical log below.',queued:'Queued',
+ el:'Elapsed: ',eta:' · ~{} left in this step',min:'{m} min {s} s',sec:'{s} s',
+ tip:'Large assemblies (1,000+ parts) may take 5–10 minutes. Feel free to minimize this window.'},
+zh:{title:'檢查中…',busy:'正在檢查機構運動...',log:'檢視技術日誌',home:'← 返回首頁（背景繼續運算）',
+ done:'完成，正在開啟 3D 檢視畫面…',failed:'檢查失敗，請把下方技術日誌截圖回報。',queued:'排隊中',
+ el:'已耗時：',eta:' · 本階段約剩 {}',min:'{m} 分 {s} 秒',sec:'{s} 秒',
+ tip:'大型組立件（超過 1,000 個零件）約需 5–10 分鐘，您可先縮小視窗處理其他工作。'}};
 const STEPS=["讀取 STEP、網格化","接觸偵測","辨識機構","掃描所有可動部件","產生預覽"];
 const fmt=s=>{s=Math.max(0,Math.round(s));const m=Math.floor(s/60),x=s%60;return (m?t('min'):t('sec')).replace('{m}',m).replace('{s}',x)};
 let S=null;
 function draw(){const s=S;if(!s)return;
- document.getElementById('h').textContent=s.name;document.title=s.name;
+ document.getElementById('h').textContent=t('busy');document.title=s.name;
  const k=STEPS.indexOf(s.stage),fin=s.stage==='完成',bad=(s.stage||'').startsWith('失敗');
- const pct=Math.min(100,Math.max(0,s.pct||0));const F=document.getElementById('fill');F.style.width=pct+'%';F.classList.toggle('end',fin||bad);
+ const pct=Math.min(100,Math.max(0,s.pct||0));
  document.getElementById('pct').textContent=pct.toFixed(0)+'%';
  const el=Date.now()/1000-(s.t0||Date.now()/1000);let tx=t('el')+fmt(el);
- if(s.eta!=null&&s.eta>0)tx+=t('eta').replace('{}',fmt(s.eta));document.getElementById('time').textContent=tx;
+ if(s.eta!=null&&s.eta>0&&!fin&&!bad)tx+=t('eta').replace('{}',fmt(s.eta));document.getElementById('time').textContent=tx;
  document.getElementById('steps').innerHTML=STEPS.map((n,i)=>{const c=fin||i<k?'done':(i==k?'cur':'');
-  return `<li class="${c}"><span class="ic">${c=='done'?'✔':(c=='cur'?'<span class="spin">◐</span>':'○')}</span>${i+1}. ${stageText(n)}</li>`}).join('');
- const det=document.getElementById('det');if(bad){det.innerHTML='<span class="err"></span>';det.firstChild.textContent=stageText(s.stage)}else det.innerHTML=s.detail||'';
- document.getElementById('sub').textContent=fin?t('done'):(bad?t('failed'):(s.stage?stageText(s.stage):t('queued')));
- document.getElementById('log').textContent=(s.log||[]).join('\\n');}
+  return `<div class="seg ${c}"><div class="b"><div style="width:${c=='cur'?Math.max(6,Math.min(100,s.stage_pct||0)):0}%"></div></div>${c=='done'?'✔ ':''}${stageText(n)}</div>`}).join('');
+ const det=document.getElementById('det');if(bad){det.innerHTML='<span class="err"></span>';det.firstChild.textContent=stageText(s.stage)}else det.innerHTML=trText(s.detail||'');
+ document.getElementById('sub').textContent=fin?t('done'):(bad?t('failed'):s.name);
+ document.getElementById('tipc').style.display=fin||bad?'none':'';
+ if(bad)document.querySelector('details').open=true;
+ document.getElementById('log').textContent=(s.log||[]).map(trText).join('\\n');}
 const onLang=draw;
 async function poll(){try{S=await (await fetch('status.json?'+Date.now())).json()}catch(e){return setTimeout(poll,1000)}
  draw();const fin=S.stage==='完成',bad=(S.stage||'').startsWith('失敗');
  if(fin){setTimeout(()=>location.href='view/',600);return}if(bad)return;setTimeout(poll,1000)}
 applyLang();poll();</script></body></html>"""
+
+
+_COUNTS = {}
+
+
+def _job_counts(jdir):
+    """how many moving parts of a finished job ended in each status (for the home page list); cached by file time"""
+    p = os.path.join(jdir, "view", "scene.json")
+    try:
+        mt = os.path.getmtime(p)
+        if _COUNTS.get(p, (None,))[0] != mt:
+            c = {}
+            for m in _read_json(p).get("markers", []):
+                c[m.get("status")] = c.get(m.get("status"), 0) + 1
+            _COUNTS[p] = (mt, c)
+        return _COUNTS[p][1]
+    except Exception:
+        return None
 
 
 def _read_json(p):
@@ -187,12 +257,13 @@ def run_job(jid):
     def stage(name):
         a, b = next((x[1], x[2]) for x in STAGES if x[0] == name) if name in [x[0] for x in STAGES] else (100, 100)
         cur.update(a=a, b=b, ts=time.time())
-        st["stage"], st["pct"], st["eta"] = name, float(a), None
+        st["stage"], st["pct"], st["eta"], st["stage_pct"] = name, float(a), None, 0.0
         log("▶", name)
 
     def progress(frac, detail="", done=None, total=None):
         frac = min(1.0, max(0.0, frac))
         st["pct"] = cur["a"] + (cur["b"] - cur["a"]) * frac
+        st["stage_pct"] = frac * 100                     # how far the current step is (the progress page's step bar)
         st["detail"] = detail
         if done and total:                         # time-based estimate from finished items
             el = time.time() - cur["ts"]
@@ -272,6 +343,7 @@ def run_job(jid):
         view = os.path.join(wd, "view")
         os.makedirs(view, exist_ok=True)
         shutil.copy(os.path.join(RES, "viewer", "index.html"), view)
+        shutil.copy(os.path.join(RES, "viewer", "i18n.js"), view)
         with contextlib.redirect_stdout(io.StringIO()) as buf:
             viewer_export.export(wd, os.path.join(view, "scene.json"), os.path.join(view, "mesh.bin"))
         for ln in buf.getvalue().splitlines():
@@ -393,6 +465,15 @@ class H(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(b)
 
+    def send_viewer_file(self, name):
+        data = open(os.path.join(RES, "viewer", name), "rb").read()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/javascript; charset=utf-8" if name.endswith(".js") else "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(data)
+
     def send_html(self, html):
         b = html.encode()
         self.send_response(200)
@@ -405,13 +486,16 @@ class H(http.server.SimpleHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if path == "/":
             return self.send_html(PAGE)
+        if path == "/i18n.js":
+            return self.send_viewer_file("i18n.js")
         if path == "/jobs":
             out = []
             for j in sorted(os.listdir(JOBS), reverse=True):
                 try:
                     s = _read_json(os.path.join(JOBS, j, "status.json"))
                     mb = sum(os.path.getsize(os.path.join(r_, f_)) for r_, _, fs in os.walk(os.path.join(JOBS, j)) for f_ in fs) / 2 ** 20
-                    out.append({"id": j, "name": s["name"], "stage": s["stage"], "mb": round(mb)})
+                    out.append({"id": j, "name": s["name"], "stage": s["stage"], "mb": round(mb), "pct": s.get("pct"),
+                                "counts": _job_counts(os.path.join(JOBS, j)) if s["stage"] == "完成" else None})
                 except Exception:
                     pass
             return self.send_json(out)
@@ -423,12 +507,15 @@ class H(http.server.SimpleHTTPRequestHandler):
             rest = parts[2:]
             if not rest or rest == [""]:
                 return self.send_html(PROGRESS)
+            if rest in (["view"], ["view", ""], ["view", "index.html"], ["view", "i18n.js"]):
+                return self.send_viewer_file((rest + [""])[1] or "index.html")      # always the current viewer, old jobs too
             fp = os.path.join(JOBS, jid, *rest)
             if rest[-1] == "" or os.path.isdir(fp):
                 fp = os.path.join(fp, "index.html")
             if not os.path.realpath(fp).startswith(os.path.realpath(JOBS)) or not os.path.exists(fp):
                 return self.send_error(404)
-            ctype = {"html": "text/html; charset=utf-8", "json": "application/json; charset=utf-8", "bin": "application/octet-stream"}.get(
+            ctype = {"html": "text/html; charset=utf-8", "json": "application/json; charset=utf-8", "js": "text/javascript; charset=utf-8",
+                     "bin": "application/octet-stream"}.get(
                 fp.rsplit(".", 1)[-1], "application/octet-stream")
             data = open(fp, "rb").read()
             self.send_response(200)

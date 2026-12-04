@@ -3,14 +3,26 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-<title>運動評估預覽</title>
+<title>KineSim</title>
+<script src="i18n.js"></script>
 <style>
   :root { --bg:#f4f5f7; --panel:#ffffff; --ink:#1d2330; --mute:#6b7280; --line:#e3e6eb; }
   * { box-sizing:border-box; }
   html,body { margin:0; height:100%; background:var(--bg); color:var(--ink);
     font-family: -apple-system, "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", sans-serif; }
-  #app { position:fixed; inset:0; display:flex; }
-  #stage { position:relative; flex:1; overflow:hidden; }
+  #app { position:fixed; inset:0; display:flex; flex-direction:column; }
+  #tbar { display:flex; align-items:center; gap:8px; padding:7px 12px; background:#111827; color:#e5e7eb; flex-wrap:wrap; font-size:13px; }
+  #tbar #title { font-weight:600; margin-right:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:38vw; }
+  #tbar a { color:#e5e7eb; text-decoration:none; font-weight:600; margin-right:6px; }
+  .tb { border:0; cursor:pointer; font:inherit; font-weight:600; padding:6px 12px; border-radius:8px; }
+  .tb3 { background:#374151; color:#e5e7eb; } .tb3.off { opacity:.55; }
+  .tb2 { display:flex; align-items:center; gap:6px; padding:4px 10px; background:#374151; border-radius:8px; white-space:nowrap; }
+  #kpi { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; padding:8px 12px; background:#fff; border-bottom:1px solid var(--line); }
+  .kp { border-radius:10px; padding:6px 12px; cursor:pointer; user-select:none; border:2px solid transparent; }
+  .kp b { font-size:22px; margin:0 4px; } .kp .d { font-size:11.5px; color:var(--mute); }
+  .kp.sel { border-color:currentColor; } .kp.dim { opacity:.35; } .kp.zero { opacity:.45; cursor:default; }
+  #row { flex:1; display:flex; min-height:0; }
+  #stage { position:relative; flex:1; overflow:hidden; min-width:0; }
   #gl { width:100%; height:100%; display:block; touch-action:none; }
   #markers { position:absolute; inset:0; pointer-events:none; }
   .mk { position:absolute; width:16px; height:16px; margin:-8px 0 0 -8px; border-radius:50%;
@@ -21,24 +33,38 @@
   .mk.passive { width:20px; height:20px; margin:-10px 0 0 -10px; background:#fff !important; border-width:3px; border-style:solid;
     font-size:11px; line-height:14px; text-align:center; }
   .mk.dim { opacity:.18; pointer-events:none; }
-  #top { position:absolute; left:12px; top:12px; right:12px; display:flex; gap:8px; flex-wrap:wrap; align-items:center; pointer-events:none; }
-  #top > * { pointer-events:auto; }
   .card { background:var(--panel); border-radius:12px; box-shadow:0 2px 10px rgba(0,0,0,.08); }
-  #title { padding:8px 14px; font-weight:600; }
   .chip { border:1px solid var(--line); background:#fff; border-radius:999px; padding:6px 12px; font-size:13px; cursor:pointer;
     display:flex; align-items:center; gap:6px; user-select:none; }
   .chip .dot { width:10px; height:10px; border-radius:50%; }
   .chip.off { opacity:.4; }
+  .tb:disabled { opacity:.45; cursor:not-allowed; }
   #gl.can-grab { cursor:grab; } #gl.grabbing { cursor:grabbing; }
-  #side { width:340px; max-width:42vw; background:var(--panel); border-left:1px solid var(--line); display:flex; flex-direction:column; }
-  #side h3 { margin:14px 16px 6px; font-size:15px; }
-  #summary { margin:0 16px 8px; font-size:13px; color:var(--mute); }
+  #side, #detail { width:300px; max-width:34vw; background:var(--panel); display:flex; flex-direction:column; min-height:0; }
+  #side { border-right:1px solid var(--line); } #detail { width:280px; border-left:1px solid var(--line); overflow:auto; padding-bottom:12px; }
+  .phead { display:flex; align-items:center; justify-content:space-between; padding:10px 12px 6px 16px; font-size:15px; }
+  .pcol { border:0; background:#eef0f3; border-radius:6px; padding:2px 8px; cursor:pointer; font-size:14px; }
+  .popen { position:absolute; top:12px; z-index:7; display:none; border:1px solid var(--line); background:#fff; padding:6px 10px; cursor:pointer; font:inherit; font-size:12.5px; box-shadow:0 2px 8px rgba(0,0,0,.1); }
+  #app.noside #side, #app.nodet #detail { display:none; } #app.noside #sideopen, #app.nodet #detopen { display:block; }
+  #app.focus #kpi { display:none; }
+  #detail #detempty, #detail #detbody { padding:0 16px; font-size:13px; line-height:1.55; }
+  #detinfo b { display:block; color:var(--mute); font-weight:500; font-size:12px; margin-top:8px; }
+  .dbtns { display:flex; flex-wrap:wrap; gap:6px; margin-top:12px; } .dbtns button, #livehit button { border:1px solid #d0d5dd; background:#fff; border-radius:7px; padding:4px 9px; cursor:pointer; font:inherit; font-size:12.5px; }
+  .pbtn { border:0; background:#1d2330; color:#fff; border-radius:8px; padding:6px 14px; cursor:pointer; min-width:60px; }
+  .badge { color:#fff; border-radius:6px; padding:3px 8px; font-size:12px; font-weight:600; display:inline-block; }
+  #summary { margin:0 16px 6px; font-size:12.5px; color:var(--mute); }
   #list { overflow:auto; flex:1; padding:0 8px 12px; }
-  .row { display:flex; gap:10px; padding:9px 8px; border-radius:8px; cursor:pointer; align-items:flex-start; }
-  .row:hover { background:#f1f3f6; }
+  .row { display:flex; gap:10px; padding:8px; border-radius:8px; cursor:pointer; align-items:flex-start; }
+  .row:hover { background:#f1f3f6; } .row.sel { background:#e8f0fe; }
   .row .dot { width:12px; height:12px; border-radius:50%; margin-top:4px; flex:none; }
-  .row .t { font-size:13px; line-height:1.35; }
+  .row .t { font-size:13px; line-height:1.35; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .row .s { font-size:12px; color:var(--mute); }
+  .row .tag { display:inline-block; font-size:11px; border-radius:4px; padding:0 5px; margin-left:4px; background:#fef3c7; color:#92400e; vertical-align:1px; }
+  .row .pw { font-size:11.5px; color:#2563eb; } .row .pw.man { color:#9a3412; }
+  .grp { margin:8px 8px 2px; font-size:12px; color:var(--mute); font-weight:600; }
+  .more { margin:6px 8px; width:calc(100% - 16px); border:1px dashed #cbd5e1; background:#fff; border-radius:8px; padding:7px; cursor:pointer; color:#15803d; font:inherit; font-size:13px; }
+  details.sec { padding:10px 12px; border-top:1px solid #e3e7ee; font-size:13px; } details.sec summary { cursor:pointer; font-weight:600; }
+  .lg { display:flex; gap:8px; margin:8px 0; } .lg .dot { width:11px; height:11px; border-radius:50%; flex:none; margin-top:4px; }
   #modal { position:fixed; inset:0; background:rgba(15,18,25,.55); display:none; align-items:center; justify-content:center; z-index:10; }
   #modal.on { display:flex; }
   #mbox { width:min(980px, 96vw); height:min(720px, 92vh); display:flex; flex-direction:column; overflow:hidden; }
@@ -56,8 +82,7 @@
   #val { font-variant-numeric:tabular-nums; min-width:120px; text-align:right; font-size:13px; }
   #loading { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:15px; color:var(--mute); }
   @media (max-width: 760px) {
-    #app { flex-direction:column; }
-    #side { width:100%; max-width:none; height:38vh; border-left:none; border-top:1px solid var(--line); }
+    #kpi { grid-template-columns:repeat(2,1fr); }
     #mbody { flex-direction:column; }
     #minfo { width:100%; height:34%; border-left:none; border-top:1px solid var(--line); }
   }
@@ -65,27 +90,56 @@
 </head>
 <body>
 <div id="app">
+  <div id="tbar">
+    <a id="homebtn" href="/" style="display:none">← 首頁</a>
+    <div id="title">運動評估</div>
+    <button id="lineplay" class="tb" style="background:#2563eb;color:#fff" title="讓所有有動力的機構同時來回動作，檢視整台機器的基本運動狀態。">▶ 測試所有驅動機構</button>
+    <button id="simplay" class="tb" style="display:none;background:#059669;color:#fff" title="放置虛擬工件沿滾筒前進並觸發各工站動作，檢查是否卡料或掉落。">▶ 模擬工件輸送</button>
+    <label id="linespdwrap" class="tb2" style="display:none">速度<input id="linespd" type="range" min="-20" max="20" value="0" style="width:100px"><span id="linespdval" style="min-width:36px">×1.0</span></label>
+    <label id="explwrap" class="tb2" title="把零件往外拉開，看得到裡面">爆炸圖<input id="expl" type="range" min="0" max="100" value="0" style="width:80px"></label>
+    <button id="mktoggle" class="tb tb3" title="3D 畫面上的狀態圓點：只顯示需注意的項目／全部顯示／關閉">● 燈號：需注意</button>
+    <button id="pickbtn" class="tb tb3" title="自動辨識有誤時：在 3D 畫面點選零件，告訴程式它實際上是怎樣">重新辨識機構</button>
+    <button id="focusbtn" class="tb tb3" title="收起左右兩欄，只看 3D 畫面">⛶ 只看 3D</button>
+    <button id="langbtn" class="tb tb3" title="Language / 語言" onclick="KS.toggle()">中文</button>
+  </div>
+  <div id="kpi"></div>
+  <div id="row">
+  <div id="side">
+    <div class="phead"><b id="sidetitle">可動機構</b><button class="pcol" id="sidecol" title="收起此欄">«</button></div>
+    <div id="summary"></div>
+    <div id="list"></div>
+    <details id="dynsec" class="sec" style="display:none"><summary>動力學與負載估算</summary><div id="dynbody" style="margin-top:6px"></div></details>
+    <details id="fix" class="sec">
+      <summary>手動修正機構（辨識有誤時）</summary>
+      <div style="color:#667;margin:6px 0">只用一根螺絲連接的零件，圖面上看不出是鎖死還是當轉軸，預設視為鎖死。實際上會轉動的請勾選：</div>
+      <input id="fixq" placeholder="搜尋零件名稱…" style="width:100%;box-sizing:border-box;margin-bottom:6px">
+      <div id="fixc" style="max-height:220px;overflow:auto;border:1px solid #e3e7ee;border-radius:8px;padding:4px 6px"></div>
+      <div style="margin:10px 0 4px">工件（零件名稱，以逗號分隔；自動判定的已填入）：</div>
+      <input id="fixw" style="width:100%;box-sizing:border-box">
+      <div id="fixmsg" style="color:#b91c1c;margin-top:6px"></div>
+      <button id="fixgo" style="margin-top:8px;background:#2563eb;color:#fff;border:0;border-radius:8px;padding:6px 12px;font-weight:600;cursor:pointer">套用並重新分析</button>
+    </details>
+  </div>
   <div id="stage">
     <canvas id="gl"></canvas>
     <div id="markers"></div>
-    <div id="top"><div id="title" class="card">運動評估</div><div id="chips" style="display:flex;gap:6px;flex-wrap:wrap"></div><button id="lineplay" class="card" style="border:0;cursor:pointer;font:inherit;font-weight:600;padding:8px 14px;background:#2563eb;color:#fff">▶ 整條產線運動</button><button id="simplay" class="card" style="border:0;cursor:pointer;font:inherit;font-weight:600;padding:8px 14px;background:#059669;color:#fff">▶ 模擬產線運作</button><button id="pickbtn" class="card" style="border:0;cursor:pointer;font:inherit;font-weight:600;padding:8px 14px;background:#7c3aed;color:#fff">🎯 指定重新辨識</button><label id="explwrap" class="card" title="把零件往外拉開，看得到裡面" style="display:flex;align-items:center;gap:6px;font-size:13px;padding:6px 10px;white-space:nowrap">分解<input id="expl" type="range" min="0" max="100" value="0" style="width:90px"></label><button id="mktoggle" class="chip card" title="顯示／隱藏圓點標記（不用標記也能直接拖曳零件）">● 標記</button><label id="linespdwrap" class="card" style="display:none;align-items:center;gap:6px;font-size:13px;padding:6px 10px;white-space:nowrap">速度<input id="linespd" type="range" min="-20" max="20" value="0" style="width:110px"><span id="linespdval" style="min-width:36px">×1.0</span></label></div>
+    <button class="popen" id="sideopen" style="left:0;border-radius:0 8px 8px 0" title="展開清單">» 清單</button>
+    <button class="popen" id="detopen" style="right:0;border-radius:8px 0 0 8px;top:130px" title="展開詳細資料">詳細 «</button>
+    <div id="banner" class="card" style="display:none;position:absolute;left:12px;top:12px;z-index:7;padding:9px 12px 9px 14px;font-size:13.5px;max-width:min(560px,calc(100% - 140px));align-items:center;gap:10px"><span id="bannertxt" style="flex:1"></span><button id="bannerx" style="border:0;background:transparent;font-size:16px;cursor:pointer;color:#6b7280" title="關閉">✕</button></div>
     <div id="loading">載入模型中…</div>
-    <canvas id="gizmo" title="拖曳旋轉模型；點 X／Y／Z 從那個方向看" style="position:absolute;right:12px;top:64px;width:104px;height:104px;z-index:6;cursor:grab"></canvas>
+    <canvas id="gizmo" title="拖曳旋轉模型；點 X／Y／Z 從那個方向看" style="position:absolute;right:12px;top:12px;width:104px;height:104px;z-index:6;cursor:grab"></canvas>
     <div id="tip" style="display:none;position:absolute;z-index:8;pointer-events:none;max-width:320px;background:rgba(29,35,48,.92);color:#fff;border-radius:8px;padding:6px 9px;font-size:12.5px;line-height:1.45"></div>
     <div id="hintcard" class="card" style="position:absolute;left:12px;bottom:12px;padding:8px 12px;font-size:12.5px;color:#4b5563;z-index:4;max-width:calc(100% - 24px)">
-      <b style="color:#1d2330">操作</b>　滑到零件上：看名稱和狀態 · <b style="color:#c2410c">直接拖曳橘色亮起的零件</b>：沿它的運動方向移動，放開後留在原處 · 拖曳空白處：旋轉 · 右鍵／Shift：平移 · 滾輪：縮放</div>
-    <div id="livepanel" class="card" style="display:none;position:absolute;left:12px;bottom:12px;width:min(400px,calc(100% - 24px));padding:10px 12px;font-size:13px;z-index:6">
-      <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-        <span id="livebadge" class="badge"></span><div id="livetitle" style="flex:1;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>
-        <button id="livexray" title="其他零件變透明，看得到被擋住的干涉">透視：開</button><button id="livereset" title="放回 CAD 畫的位置">放回原位</button><button id="livemore">詳細</button><button id="liveclose">關閉</button></div>
-      <div id="livehint" style="display:none;font-size:12.5px;color:#7c2d12;background:#ffedd5;border-radius:6px;padding:4px 8px;margin:0 0 6px"></div>
-      <div id="livehit" style="display:none;font-size:12.5px;color:#991b1b;background:#fee2e2;border-radius:6px;padding:4px 8px;margin:0 0 6px"></div>
-      <div style="display:flex;align-items:center;gap:8px"><button id="liveplay">播放</button>
-        <input id="livescrub" type="range" min="0" max="1000" value="0" style="flex:1"><span id="liveval" style="min-width:70px;text-align:right"></span></div>
+      點一下零件即可選取 · <b style="color:#c2410c">選取後拖曳亮起的零件可測試移動</b> · 左鍵拖曳旋轉 · 右鍵平移 · 滾輪縮放</div>
+    <div id="livepanel" class="card" style="display:none;position:absolute;left:12px;right:12px;bottom:12px;padding:8px 12px;font-size:13px;z-index:6">
+      <div style="display:flex;align-items:center;gap:10px"><button id="liveplay" class="pbtn">播放</button>
+        <div id="livetitle" style="max-width:30%;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis"></div>
+        <input id="livescrub" type="range" min="0" max="1000" value="0" style="flex:1"><span id="liveval" style="min-width:110px;text-align:right;font-variant-numeric:tabular-nums"></span>
+        <button id="liveclose" title="取消選取">✕</button></div>
     </div>
     <div id="pickpanel" class="card" style="display:none;position:absolute;right:12px;bottom:12px;width:360px;max-height:70%;overflow:auto;padding:12px 14px;font-size:13px;z-index:5">
-      <div style="font-weight:700;font-size:14px;margin-bottom:4px">指定重新辨識</div>
-      <div style="color:#556;margin-bottom:8px">在 3D 畫面點選判斷錯的零件（可點多個，再點一次取消），選擇它實際上是怎樣，再按「重新辨識」。只有這一區會重算，其他沿用。</div>
+      <div style="font-weight:700;font-size:14px;margin-bottom:4px">重新辨識機構</div>
+      <div style="color:#556;margin-bottom:8px">1. 在 3D 畫面點選辨識錯誤的零件（可點多個，再點一次取消）。2. 選擇它實際上是怎樣。3. 按「重新辨識」。只重算這一區，其他結果沿用。</div>
       <div id="picknotes" style="display:none;background:#fef3c7;border-radius:8px;padding:6px 8px;margin-bottom:8px;color:#92400e"></div>
       <div id="picklist" style="border:1px solid #e3e7ee;border-radius:8px;padding:4px 6px;max-height:180px;overflow:auto"></div>
       <div style="margin:10px 0 4px;font-weight:600">這些零件實際上：</div>
@@ -102,25 +156,25 @@
         <button id="pickgo" style="background:#7c3aed;color:#fff;border:0;border-radius:8px;padding:6px 12px;font-weight:600;cursor:pointer">重新辨識</button></div>
     </div>
   </div>
-  <div id="side">
-    <h3>可動部件</h3>
-    <div id="summary"></div>
-    <div id="list"></div>
-    <details id="fix" style="padding:10px 12px;border-top:1px solid #e3e7ee;font-size:13px">
-      <summary style="cursor:pointer;font-weight:600">修正判讀（判斷錯誤時）</summary>
-      <div style="color:#667;margin:6px 0">只靠一根螺絲連接的零件，圖面上分不出是鎖死還是當轉軸，預設當成鎖死。會轉的請勾選：</div>
-      <input id="fixq" placeholder="搜尋零件名稱…" style="width:100%;box-sizing:border-box;margin-bottom:6px">
-      <div id="fixc" style="max-height:220px;overflow:auto;border:1px solid #e3e7ee;border-radius:8px;padding:4px 6px"></div>
-      <div style="margin:10px 0 4px">工件（零件名稱，逗號分隔；自動判定的已填入）：</div>
-      <input id="fixw" style="width:100%;box-sizing:border-box">
-      <div id="fixmsg" style="color:#b91c1c;margin-top:6px"></div>
-      <button id="fixgo" style="margin-top:8px;background:#2563eb;color:#fff;border:0;border-radius:8px;padding:6px 12px;font-weight:600;cursor:pointer">套用並重新分析</button>
-    </details>
+  <div id="detail">
+    <div class="phead"><b>詳細資料</b><button class="pcol" id="detcol" title="收起此欄">»</button></div>
+    <div id="detempty"></div>
+    <div id="detbody" style="display:none">
+      <span id="livebadge" class="badge"></span>
+      <div id="dettitle" style="font-weight:700;font-size:15px;margin:6px 0 2px;word-break:break-all"></div>
+      <div id="detparts" class="mute" style="font-size:12px;margin-bottom:6px;word-break:break-all"></div>
+      <div id="livehint" style="display:none;font-size:12.5px;color:#7c2d12;background:#ffedd5;border-radius:6px;padding:5px 8px;margin:6px 0"></div>
+      <div id="livehit" style="display:none;font-size:12.5px;color:#991b1b;background:#fee2e2;border-radius:6px;padding:5px 8px;margin:6px 0"></div>
+      <div id="detinfo"></div>
+      <div class="dbtns"><button id="livexray" title="其他零件變透明，看得到被擋住的碰撞">透視外殼：開</button><button id="livereset" title="放回 CAD 圖面上的位置">回到原位</button>
+        <button id="livemore" title="在獨立的放大視窗中播放這個機構">放大檢視</button><button id="livedel" title="辨識錯誤時：把它當成固定件，不再列出">這不是可動機構</button></div>
+    </div>
+  </div>
   </div>
 </div>
 <div id="simdlg" class="card" style="display:none;position:fixed;left:50%;top:90px;transform:translateX(-50%);z-index:40;padding:16px 18px;width:min(92vw,360px);font-size:14px">
-  <div style="font-weight:700;margin-bottom:8px">模擬產線運作：放入工件</div>
-  <div style="color:#667;font-size:12.5px;margin-bottom:10px">工件會放在輸送線起點，沿滾筒前進。只有工件所在位置的滾筒和工站會動。</div>
+  <div style="font-weight:700;margin-bottom:8px">模擬工件輸送：設定虛擬工件</div>
+  <div style="color:#667;font-size:12.5px;margin-bottom:10px">虛擬工件從輸送線起點出發，沿滾筒前進；經過的滾筒與工站會依序動作，用來檢查是否卡料或掉落。</div>
   <div style="display:grid;grid-template-columns:auto 1fr;gap:8px 10px;align-items:center">
     <span>類型</span><select id="wpType"><option value="pallet">棧板</option><option value="drum">桶</option><option value="box">箱</option></select>
     <span id="wpAl">長 (mm)</span><input id="wpA" type="number" value="1200">
@@ -132,9 +186,9 @@
   <div id="simmsg" style="color:#b91c1c;font-size:12.5px;margin-top:8px"></div>
   <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button id="simcancel">取消</button><button id="simgo" style="background:#059669;color:#fff;border:0;border-radius:8px;padding:6px 14px;font-weight:600">開始</button></div>
 </div>
-<div id="simstat" class="card" style="display:none;position:fixed;left:12px;bottom:56px;z-index:30;padding:8px 12px;font-size:13px"></div>
+<div id="simstat" class="card" style="display:none;position:fixed;left:50%;transform:translateX(-50%);bottom:16px;z-index:30;padding:8px 12px;font-size:13px"></div>
 <div id="modal"><div id="mbox" class="card">
-  <div id="mhead"><span id="mbadge" class="badge"></span><div id="mtitle"></div><button id="delmk" title="判斷錯誤時：把這個部件當成固定，不再顯示" style="margin-right:6px">刪除此部件</button><button id="close">關閉</button></div>
+  <div id="mhead"><span id="mbadge" class="badge"></span><div id="mtitle"></div><button id="delmk" title="辨識錯誤時：把它當成固定件，不再列出" style="margin-right:6px">這不是可動機構</button><button id="close">關閉</button></div>
   <div id="mbody"><canvas id="gl2"></canvas><div id="minfo"></div></div>
   <div id="mctl"><button id="play">暫停</button><input id="scrub" type="range" min="0" max="1000" value="0"><div id="val"></div>
     <label style="display:flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap;margin-left:8px"><span id="spdlab">速度</span><input id="spd" type="range" min="-20" max="20" value="0" style="width:110px;flex:none"><span id="spdval" style="min-width:64px">×1.0</span></label></div>
@@ -177,7 +231,7 @@ class Renderer {
   constructor(canvas, data) {
     this.c = canvas; this.d = data;
     const gl = this.gl = canvas.getContext("webgl2", {antialias:true});
-    if (!gl) throw new Error("需要 WebGL2");
+    if (!gl) throw new Error(TT("需要 WebGL2", "WebGL2 is required"));
     const sh = (t,s)=>{const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);
       if(!gl.getShaderParameter(x,gl.COMPILE_STATUS)) throw gl.getShaderInfoLog(x); return x;};
     const p = this.p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER,VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER,FS));
@@ -269,7 +323,15 @@ class Renderer {
 }
 
 // ---------------------------------------------------------------- data
-const STATUS = [["interference","干涉","#e53935"],["workpiece","碰到工件","#fb8c00"],["limit","機構極限","#fbc02d"],["free","無干涉","#43a047"]];
+const TT = (zh, en) => (window.KS && KS.en) ? en : zh;
+// [key, name, colour, what it means, what to do, tile background]
+const STATUS = [
+  ["interference", TT("外部碰撞","External Collision"), "#e53935", TT("撞到機架或其他外部機構，必須修改設計。", "Hits a fixed frame or another mechanism. Design fix required."), TT("必須修改設計", "Design fix required"), "#fef2f2"],
+  ["workpiece", TT("接觸工件","Workpiece Contact"), "#fb8c00", TT("碰到輸送或夾持的產品（夾爪、推桿屬正常接觸，其餘請確認）。", "Touches the conveyed or gripped product (normal for grippers and pushers; check the rest)."), TT("確認是否為夾持／推送", "Check it is a grip or push"), "#fff7ed"],
+  ["limit", TT("機構止擋","Internal Stop"), "#fbc02d", TT("機構內部零件互相頂到而停下（如氣缸到底、撞到擋塊），請確認停止位置是否正確。", "Stops against its own stopper or cylinder end. Verify the stop position."), TT("確認停止位置", "Verify the stop position"), "#fefce8"],
+  ["free", TT("無碰撞","Clear"), "#43a047", TT("在檢查的行程範圍內完全沒有撞到任何零件。", "Moves across the full checked range without hitting anything."), TT("行程內安全", "Safe across its travel"), "#f0fdf4"]];
+const ST = Object.fromEntries(STATUS.map(s => [s[0], s]));
+const noParen = s => String(s).replace(/\s*[（(][^（）()]*[）)]/g, "");
 let D, main, pop, shown = new Set(STATUS.map(s=>s[0]));
 async function load() {
   let base = null; try { base = new URL(".", location.href); } catch (e) { }   // (a page shown inside another app may have no usable address)
@@ -297,59 +359,108 @@ async function load() {
 }
 const GRAY = [0.74,0.76,0.80], ORANGE = [0.97,0.57,0.16], RED = [0.9,0.15,0.15], BLUE=[0.3,0.52,0.93], PAYCOL=[0.55,0.72,0.95];
 
+// the four status tiles: click one to see only that kind, click it again to see everything
 function buildChips() {
-  const el = document.getElementById("chips"); el.innerHTML = "";
-  for (const [k, t, c] of STATUS) { const n = D.markers.filter(m=>m.status===k).length; if (!n) continue;
-    const ch = document.createElement("div"); ch.className = "chip card" + (shown.has(k) ? "" : " off");
-    ch.innerHTML = `<span class="dot" style="background:${c}"></span>${t} ${n}`;
-    ch.onclick = () => { shown.has(k) ? shown.delete(k) : shown.add(k); buildChips(); buildList(); placeMarkers(); }; el.appendChild(ch); }
+  const el = document.getElementById("kpi"); el.innerHTML = "";
+  const solo = shown.size === 1 ? [...shown][0] : null;
+  for (const [k, t, c, desc, todo, bg] of STATUS) { const n = D.markers.filter(m=>m.status===k).length;
+    const ch = document.createElement("div"); ch.className = "kp" + (solo === k ? " sel" : solo ? " dim" : "") + (n ? "" : " zero");
+    ch.style.background = bg; ch.style.color = c; ch.title = desc;
+    ch.innerHTML = `<span style="color:#1d2330"><span class="dot" style="display:inline-block;width:11px;height:11px;border-radius:50%;background:${c}"></span><b>${n}</b>${t}</span><div class="d">${todo}</div>`;
+    if (n) ch.onclick = () => { shown = solo === k ? new Set(STATUS.map(s=>s[0])) : new Set([k]); if (k === "free") showClear = true;
+      buildChips(); buildList(); placeMarkers(); };
+    el.appendChild(ch); }
+}
+const esc = x => String(x == null ? "" : x).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let showClear = false;
+const firstName = m => String(m.parts || "").replace(/\s*…$/, "").split("、")[0] || m.parts;
+const typeOf = m => KS.en ? noParen(m.driver) : noParen(m.driver).replace(/\s+[A-Za-z][A-Za-z \-]*$/, "");
+// one card: what it is, how it moves, what it hits, what drives it
+function card(m) {
+  const r = document.createElement("div"); r.className = "row" + (live === m ? " sel" : ""); r.dataset.id = m.id;
+  const names = String(m.parts || "").replace(/\s*…$/, "").split("、").filter(Boolean), more = /…$/.test(m.parts || "");
+  const extra = names.length > 1 || more ? ` <span class="s">${TT(`（+${names.length - 1}${more ? "…" : ""}）`, `(+${names.length - 1}${more ? "…" : ""})`)}</span>` : "";
+  const guess = m._guess ? `<span class="tag" title="${esc(TT("零件名稱無明確線索，系統僅依幾何外型推測運動方式，請人工確認。", "Inferred from the 3D shape only (the part names gave no clue). Please verify."))}">${TT("幾何推測", "Geometry-inferred")}</span>` : "";
+  const hit = m.with && (m.status === "interference" || m.status === "workpiece") ? `<div class="s" style="color:#b91c1c">${TT("碰撞對象：", "Collides with: ")}${esc(m.with)}</div>` : "";
+  const pw = m.powered === false
+    ? `<div class="pw man" title="${esc(TT("無馬達或氣缸連接（如門片、手動滑塊），選取後可直接在 3D 中拖曳測試。", "No actuator found (e.g. doors, manual sliders). Select it, then drag it in 3D to test."))}">${TT("手動（無驅動）", "Manual / Free")}</div>`
+    : (m.drive_why ? `<div class="pw" title="${esc(m.drive_why)}">⚡ ${esc(noParen(m.drive_why))}</div>` : "");
+  r.innerHTML = `<span class="dot" style="background:${m.color}"></span><div style="min-width:0"><div class="t" title="${esc(m.parts)}">${esc(names[0] || m.parts)}${extra}</div>
+    <div class="s">${esc(typeOf(m))} · ${esc(noParen(m.tested))}${guess}</div>${hit}${pw}</div>`;
+  r.onclick = () => openLive(m, true); return r;
 }
 function buildList() {
   const L = document.getElementById("list"); L.innerHTML = "";
   const order = {interference:0, workpiece:1, limit:2, free:3};
-  // driven motions first: what the machine really does; passive ones (free, but nothing drives them) after
-  const ms = D.markers.filter(m=>shown.has(m.status)).sort((a,b)=>((a.powered===false)-(b.powered===false)) || (order[a.status]??9)-(order[b.status]??9));
-  for (const m of ms) { const r = document.createElement("div"); r.className = "row";
-    const dw = m.drive_why ? `<div class="s" style="opacity:.75">${m.powered === false ? "" : "⚡ "}${m.drive_why}</div>` : "";
-    r.innerHTML = `<span class="dot" style="background:${m.color}"></span><div><div class="t">${m.parts}</div>
-      <div class="s">${m.powered === false ? "✋ 無動力・可用手推動 · " : ""}${m.status_text} · ${m.driver.replace(/（.*?）/g,"")} · ${m.tested}</div>${dw}</div>`;
-    r.onclick = () => openLive(m, true); L.appendChild(r); }
-  const c = {}; for (const m of D.markers) c[m.status] = (c[m.status]||0)+1;
-  const np = D.markers.filter(m=>m.powered !== false).length;
-  document.getElementById("summary").textContent =
-    `共 ${D.markers.length} 個可動部件（有動力 ${np}、無動力 ${D.markers.length - np}）：` + STATUS.filter(s=>c[s[0]]).map(s=>`${s[1]} ${c[s[0]]}`).join("、");
-  // work cycles simulated with rigid-body dynamics
-  const dyn = (D.cycles || []).filter(c => c.dynamic);
+  // problems first; within a status, driven motions before passive ones
+  const ms = D.markers.filter(m=>shown.has(m.status)).sort((a,b)=>(order[a.status]??9)-(order[b.status]??9) || ((a.powered===false)-(b.powered===false)));
+  document.getElementById("sidetitle").textContent = TT(`可動機構（${D.markers.length}）`, `Mechanisms (${D.markers.length})`);
+  let prev = null, nOk = ms.filter(m => m.status === "free").length, nBad = ms.length - nOk;
+  for (const m of ms) {
+    if (m.status !== prev) { prev = m.status; const k = ms.filter(x => x.status === m.status).length;
+      if (m.status === "free" && nBad && !showClear) break;
+      const g = document.createElement("div"); g.className = "grp"; g.textContent = `${(ST[m.status] || [0, m.status_text])[1]}（${k}）`; L.appendChild(g); }
+    L.appendChild(card(m)); }
+  if (nOk && nBad) { const b = document.createElement("button"); b.className = "more";
+    b.textContent = showClear ? TT("收合無碰撞機構", "Hide clear mechanisms") : TT(`展開 ${nOk} 個無碰撞機構`, `Show ${nOk} clear mechanisms`);
+    b.onclick = () => { showClear = !showClear; buildList(); }; L.appendChild(b); }
+  const all = D.markers.filter(m => m.status !== "free" && ST[m.status]).length;
+  document.getElementById("summary").textContent = all
+    ? TT(`需注意的 ${all} 項排在最上方，點一下即可在 3D 中檢視與播放。`, `The ${all} item${all > 1 ? "s" : ""} requiring attention are listed first. Click one to view and play it in 3D.`)
+    : TT("所有機構在檢查的行程內都沒有碰撞。", "No mechanism hits anything across its checked range.");
+  // work cycles simulated with rigid-body dynamics: kept in their own collapsed section
+  const dyn = (D.cycles || []).filter(c => c.dynamic), sec = document.getElementById("dynsec");
+  sec.style.display = dyn.length ? "" : "none";
   if (dyn.length) {
-    const h = document.createElement("div"); h.className = "row"; h.style.display = "block";
-    h.innerHTML = `<div class="t">工作循環（剛體動力學：重力、慣性、摩擦）</div>` + dyn.map((c, k) => {
+    document.getElementById("dynbody").innerHTML = `<div class="s" style="color:var(--mute);margin-bottom:4px">${TT("以剛體動力學（重力、慣性、摩擦）模擬工作循環的結果：", "Work cycle simulated with rigid-body dynamics (gravity, inertia, friction):")}</div>` + dyn.map((c, k) => {
       const s = c.stats || {}, peaks = Object.keys(s).filter(x => x.startsWith("peak_") && x !== "peak_force")
-        .map(x => `${s[x].who} ${(s[x].N / 1000).toFixed(1)} kN（${s[x].t < 0 ? "準備階段" : "第 " + s[x].t + " 秒"}）`).join("、");
-      return `<div class="s">第 ${k + 1} 台：最大傾斜 ${s.max_tilt}°、桶子在叉架上滑動 ${s.max_slip} mm、` +
-             `最大下落速度 ${s.fall_speed} m/s、結束時桶子位移 ${s.final_offset_mm} mm／傾斜 ${s.final_tilt}°。` +
-             `峰值接觸力：${peaks}</div>`; }).join("") +
-      `<div class="s">按「▶ 整條產線運動」即時播放（${(dyn[0].frames.length * dyn[0].dt).toFixed(1)} 秒一個循環）。</div>`;
-    L.insertBefore(h, L.firstChild);
+        .map(x => `${s[x].who} ${(s[x].N / 1000).toFixed(1)} kN${TT("（", " (")}${s[x].t < 0 ? TT("準備階段", "set-up") : TT("第 " + s[x].t + " 秒", "at " + s[x].t + " s")}${TT("）", ")")}`).join(TT("、", ", "));
+      return `<div class="s" style="margin:4px 0">` + TT(`第 ${k + 1} 台：最大傾斜 ${s.max_tilt}°、工件在叉架上滑動 ${s.max_slip} mm、` +
+             `最大下落速度 ${s.fall_speed} m/s、結束時工件位移 ${s.final_offset_mm} mm／傾斜 ${s.final_tilt}°。` +
+             `峰值接觸力：${peaks}`, `Unit ${k + 1}: max tilt ${s.max_tilt}°, workpiece slides ${s.max_slip} mm on the fork, ` +
+             `max fall speed ${s.fall_speed} m/s, workpiece ends ${s.final_offset_mm} mm off / tilted ${s.final_tilt}°. ` +
+             `Peak contact forces: ${peaks}`) + `</div>`; }).join("") +
+      `<div class="s">${TT(`按「▶ 測試所有驅動機構」即時播放（一個循環 ${(dyn[0].frames.length * dyn[0].dt).toFixed(1)} 秒）。`, `Press "▶ Cycle All Drives" to play it live (${(dyn[0].frames.length * dyn[0].dt).toFixed(1)} s per cycle).`)}</div>`;
   }
 }
-let mkEls = [];
+// right column with nothing selected: what the colours mean and how to use the view
+function detEmpty() {
+  document.getElementById("detempty").innerHTML = `<div class="mute" style="margin-bottom:8px">${TT("點選左側清單的項目，或在 3D 畫面中點一下零件，這裡會顯示它的詳細資料。", "Click an item in the list, or click a part in 3D, to see its details here.")}</div>` +
+    STATUS.map(s => `<div class="lg"><span class="dot" style="background:${s[2]}"></span><div><b>${s[1]}</b><br><span class="mute">${s[3]}</span></div></div>`).join("") +
+    `<div class="mute" style="margin-top:10px">${TT("「手動（無驅動）」表示找不到馬達或氣缸帶動它，例如門片或手動滑塊；選取後可以用滑鼠拖曳測試。", "\"Manual / Free\" means no motor or cylinder drives it (e.g. a door or a manual slider); select it and drag it with the mouse to test.")}</div>`;
+}
+// the selected mechanism in the right column
+function detShow(m) {
+  document.getElementById("detempty").style.display = m ? "none" : "";
+  document.getElementById("detbody").style.display = m ? "" : "none";
+  document.querySelectorAll("#list .row").forEach(r => r.classList.toggle("sel", !!m && r.dataset.id == m.id));
+  if (!m) return;
+  const b = document.getElementById("livebadge"); b.style.background = m.color; b.textContent = m.status_text;
+  document.getElementById("dettitle").textContent = firstName(m);
+  document.getElementById("detparts").textContent = m.parts;
+  const u = m.kind === "R" ? "°" : " mm";
+  const rng = m.track.length ? `${m.track[0][0].toFixed(1)} – ${m.track[m.track.length-1][0].toFixed(1)}${u}` : "-";
+  document.getElementById("detinfo").innerHTML =
+    `<b>${TT("狀態說明", "What this means")}</b>${esc((ST[m.status] || [])[3] || m.status_text)}` +
+    `<b>${TT("運動型式", "Motion Type")}</b>${esc(m.driver)}` +
+    `<b>${TT("驅動來源", "Drive")}</b>${m.powered === false ? TT("手動（無驅動）", "Manual / Free") : esc(m.drive_why || "-")}` +
+    `<b>${TT("總設計行程", "Total Travel")}</b>${esc(m.tested)}` +
+    `<b>${TT("安全無碰撞行程", "Collision-Free Travel")}</b><span style="${m.status === "interference" ? "color:#dc2626;font-weight:600" : ""}">${rng}</span>` +
+    (m.with ? `<b>${TT("碰撞對象", "Collides With")}</b>${esc(m.with)}` : "") +
+    `<b>${TT("檢查結果", "Result")}</b>${esc(m.note)}` +
+    (m.reused ? `<b>${TT("備註", "Note")}</b>${TT("與其他相同配置的機構共用檢查結果", "Shares its result with identical mechanisms")}` : "") +
+    (m.initial && m.initial.length ? `<b>${TT("CAD 初始貼合面（已自動排除）", "Initial CAD Contacts (Ignored)")}</b>${m.initial.map(x=>esc(x.join(" × "))).join("<br>")}` : "");
+}
+let mkEls = [], mkMode = 0;            // status dots: 0 = only items requiring attention, 1 = all, 2 = off
 function placeMarkers() {
   const box = document.getElementById("markers");
   if (!mkEls.length) for (const m of D.markers) { const e = document.createElement("div"); e.className = "mk";
-    e.style.background = m.color; e.title = `${m.status_text}：${m.parts}`; e.onclick = () => openLive(m, false); box.appendChild(e); mkEls.push(e);
-    if (m.powered === false) { e.classList.add("passive"); e.style.borderColor = m.color; e.textContent = "✋";
-      e.title = `無動力・可用手推動（${m.status_text}）：${m.parts}`; } }
+    e.style.background = m.color; e.title = `${m.status_text}${TT("：", ": ")}${m.parts}` + (m.powered === false ? TT("（手動）", " (manual)") : "");
+    e.onclick = () => openLive(m, false); box.appendChild(e); mkEls.push(e); }
   D.markers.forEach((m, i) => { const e = mkEls[i], p = main.project(m.pos);
-    if (!p || !shown.has(m.status)) { e.style.display = "none"; return; }
+    if (!p || !shown.has(m.status) || (mkMode === 0 && m.status === "free" && live !== m)) { e.style.display = "none"; return; }
     e.style.display = ""; e.style.left = p[0] + "px"; e.style.top = p[1] + "px";
     e.style.zIndex = m.status === "interference" ? 3 : m.status === "free" ? 1 : 2; });
-  // the control bar of the part being moved sits right next to its marker
-  const lp = document.getElementById("livepanel");
-  if (live && lp.style.display !== "none") {
-    const p = main.project(live.pos), st_ = document.getElementById("stage") || lp.parentElement;
-    const W = st_.clientWidth, Hh = st_.clientHeight, w = lp.offsetWidth, h = lp.offsetHeight;
-    if (p) { lp.style.left = Math.max(8, Math.min(W - w - 8, p[0] + 18)) + "px"; lp.style.top = Math.max(8, Math.min(Hh - h - 8, p[1] - h / 2)) + "px";
-      lp.style.bottom = "auto"; } }
 }
 // ---------------------------------------------------------------- whole-line playback
 let linePlay = false, lineT0 = 0, lineMap = null;
@@ -497,40 +608,40 @@ function openLive(m, fly) {
   m._kids = [];
   for (const k of D.markers) if (k.parent && k.parent.m === m) k.bodies.forEach(ids => ids.forEach(id => {
     const a = lineMap.get(id); if (a && a.m === k) m._kids.push({id, bi: k.parent.bi}); }));
-  const b = document.getElementById("livebadge"); b.style.background = m.color; b.textContent = m.status_text;
-  document.getElementById("livetitle").textContent = m.parts;
+  document.getElementById("livetitle").textContent = firstName(m); detShow(m);
+  if (document.getElementById("app").classList.contains("nodet") && !document.getElementById("app").classList.contains("focus")) setPanel("det", true);
   const hint = document.getElementById("livehint");
   hint.style.display = m.powered === false ? "block" : "none";
-  hint.textContent = "✋ " + (m.drive_why || "沒有找到馬達或氣缸帶動它") + "。直接拖曳零件或拖曳滑桿，就像用手推它（開門、關門）；放開後會留在原處";
+  hint.textContent = TT("手動（無驅動）：沒有馬達或氣缸連接。直接拖曳亮起的零件或下方滑桿，就像用手推它（例如開門）；放開後會停在原處。", "Manual / Free: no motor or cylinder is connected. Drag the highlighted part or the slider below as if pushing it by hand (e.g. a door); it stays where you let go.");
   const hb = document.getElementById("livehit");
   hb.style.display = m.hits && m.hits.length ? "block" : "none";
-  hb.textContent = m.hits && m.hits.length ? `碰到：${m.with || ""}（紅色）` : "";
+  hb.textContent = m.hits && m.hits.length ? TT(`碰撞對象：${m.with || ""}（3D 中以紅色標示）`, `Collides with: ${m.with || ""} (shown in red in 3D)`) : "";
   if (m.hit_pairs && m.hit_pairs.length) {
     // a stop the user knows is not there in the real machine (or is to be ignored): leave these pairs out
-    const bt = document.createElement("button"); bt.textContent = "忽略這個阻擋，重新評估"; bt.style.marginLeft = "8px";
-    bt.title = "這幾組零件之間的碰撞以後都不算（記在這個檔案的修正裡），其餘照常";
+    const bt = document.createElement("button"); bt.textContent = TT("忽略此接觸並重新檢查", "Ignore This Contact & Re-check"); bt.style.cssText = "display:block;margin-top:6px";
+    bt.title = TT("例如實機沒有的擋塊：這幾組零件之間的接觸以後都不算碰撞（記在這個檔案的修正裡），其餘照常檢查", "E.g. a stop the real machine does not have: contact between these parts no longer counts (saved in this file's corrections); everything else is checked as before");
     bt.onclick = async () => {
-      bt.disabled = true; bt.textContent = "送出中…";
+      bt.disabled = true; bt.textContent = TT("送出中…", "Sending…");
       try { const r = await fetch("../reanalyze", {method: "POST", body: JSON.stringify({ignore_pairs: m.hit_pairs})}); const j = await r.json();
-        if (j.ok) location.href = "../"; else { bt.textContent = j.error || "無法重新分析"; } }
-      catch (e) { bt.textContent = "這個功能需要在 KineSim 程式裡開啟"; } };
+        if (j.ok) location.href = "../"; else { bt.textContent = KS.tr(j.error) || TT("無法重新分析", "Cannot reanalyse"); } }
+      catch (e) { bt.textContent = TT("這個功能需要在 KineSim 程式裡開啟", "This only works inside the KineSim app"); } };
     hb.appendChild(bt); }
   liveXray = !!(m.hits && m.hits.length);                         // see-through when there is something to see
-  document.getElementById("livexray").textContent = liveXray ? "透視：開" : "透視：關";
+  document.getElementById("livexray").textContent = liveXray ? TT("透視外殼：開", "X-Ray Housing: on") : TT("透視外殼：關", "X-Ray Housing: off");
   livePlaying = !(m.powered === false) ; livePhase = 0;
   if (m.powered === false && m.track.length > 1 && !isSpin(m)) {
     let k0 = 0; m.track.forEach((t, k) => { if (Math.abs(t[0]) < Math.abs(m.track[k0][0])) k0 = k; });
     livePhase = k0 / (m.track.length - 1); }
   if (held.has(m) && m.track.length > 1) { livePlaying = false; livePhase = held.get(m) / (m.track.length - 1); }
   const ph_ = location.hash.match(/ph=([\d.]+)/); if (ph_) { livePlaying = false; livePhase = +ph_[1]; }   // testing
-  document.getElementById("liveplay").textContent = livePlaying ? "暫停" : "播放";
+  document.getElementById("liveplay").textContent = livePlaying ? TT("暫停", "Pause") : TT("播放", "Play");
   document.getElementById("livepanel").style.display = "block";
   if (fly) { let lo=[1e30,1e30,1e30], hi=[-1e30,-1e30,-1e30];
     for (const id of m.bodies.flat()) { const I = D.byId.get(id); if (!I) continue; for (let k=0;k<3;k++){lo[k]=Math.min(lo[k],I.c[k]-I.r);hi[k]=Math.max(hi[k],I.c[k]+I.r);} }
     if (lo[0] < 1e29) { main.cam.target = scl(add(lo,hi),0.5); main.cam.dist = Math.max(Math.hypot(...sub(hi,lo)) * 1.8, 300); } }
   frameMain();
 }
-function closeLive() { live = null; document.getElementById("livepanel").style.display = "none"; frameMain(); }
+function closeLive() { live = null; document.getElementById("livepanel").style.display = "none"; detShow(null); frameMain(); }
 function liveTick(dtm) {
   const m = live, n = m.track.length; if (!n) return;
   const spin = isSpin(m);
@@ -542,13 +653,14 @@ function liveTick(dtm) {
 }
 document.getElementById("liveclose").onclick = closeLive;
 document.getElementById("livemore").onclick = () => { if (live) { const m = live; closeLive(); openMarker(m); } };
+document.getElementById("livedel").onclick = () => { if (!live) return; hidden.add(live.id); saveHidden(); closeLive(); applyHidden(); };
 document.getElementById("livexray").onclick = () => { liveXray = !liveXray;
-  document.getElementById("livexray").textContent = liveXray ? "透視：開" : "透視：關"; frameMain(); };
+  document.getElementById("livexray").textContent = liveXray ? TT("透視外殼：開", "X-Ray Housing: on") : TT("透視外殼：關", "X-Ray Housing: off"); frameMain(); };
 document.getElementById("liveplay").onclick = () => { livePlaying = !livePlaying;
   if (!livePlaying && live) held.set(live, liveF);
   if (livePlaying && live) liveT = livePhase * (isSpin(live) ? SPIN_MS : 4000);
-  document.getElementById("liveplay").textContent = livePlaying ? "暫停" : "播放"; };
-document.getElementById("livescrub").oninput = e => { livePlaying = false; document.getElementById("liveplay").textContent = "播放";
+  document.getElementById("liveplay").textContent = livePlaying ? TT("暫停", "Pause") : TT("播放", "Play"); };
+document.getElementById("livescrub").oninput = e => { livePlaying = false; document.getElementById("liveplay").textContent = TT("播放", "Play");
   livePhase = e.target.value / 1000; liveTick(0); if (live) held.set(live, liveF); frameMain(); };
 document.getElementById("livereset").onclick = () => { if (!live) return; held.delete(live);
   let k0 = 0; live.track.forEach((t, k) => { if (Math.abs(t[0]) < Math.abs(live.track[k0][0])) k0 = k; });
@@ -848,7 +960,7 @@ function workpieceMesh(type, A, B, H) {
                   [-A/2, 0, -w/2, A/2, H - d, w/2], [-A/2, 0, B/2 - w, A/2, H - d, B/2]]);
 }
 function startSim(type, A, B, H, v, rev, pass2) {
-  const cp = conveyorPath(); if (!cp) return "找不到輸送滾筒（需要至少 3 個可自由轉動、軸線水平的滾筒）";
+  const cp = conveyorPath(); if (!cp) return TT("找不到輸送滾筒（需要至少 3 個可自由轉動、軸線水平的滾筒）", "No conveyor rollers found (at least 3 freely turning rollers with horizontal axes are needed)");
   if (!lineMap) lineMap = buildLineMap();
   const up = UP();
   // pass 1 looks at the line as stored and decides which end is the infeed; "enter from the other end" then
@@ -877,7 +989,7 @@ function startSim(type, A, B, H, v, rev, pass2) {
     return add(sub(c, scl(up, dot(c, up))), scl(up, lo)); };
   for (const c of (D.cycles || [])) { if (!c.frames.length) continue;
     const T0 = M4.fromPose(c.frames[0][c.groups.length]), p = seat(c.drum, T0); if (!p) continue; const q = proj(p); if (q.d > 2500) continue;
-    st.push({s: q.s, kind: "cyc", ref: c, dur: c.frames.length * (c.dt || 0.033) * 1000, name: "工作循環", seat: p, inv0: M4.rinv(T0)});
+    st.push({s: q.s, kind: "cyc", ref: c, dur: c.frames.length * (c.dt || 0.033) * 1000, name: TT("工作循環", "Work cycle"), seat: p, inv0: M4.rinv(T0)});
     c.groups.flat().forEach(id => used.add(id)); }
   for (const m of D.markers) {
     if (!m.track || m.track.length < 2 || (m.kind === "R" && m.status === "free")) continue;
@@ -906,7 +1018,7 @@ function startSim(type, A, B, H, v, rev, pass2) {
   if (type !== "drum" && B > A && cp.span && B > cp.span) { const t_ = A; A = B; B = t_; }
   const across = type === "drum" ? A : B;
   if (cp.span > 50 && across > cp.span) {
-    warn = `（工件寬 ${Math.round(across)} mm 大於滾筒長 ${Math.round(cp.span)} mm，已縮成 ${Math.round(cp.span)} mm）`;
+    warn = TT(`（工件寬 ${Math.round(across)} mm 大於滾筒長 ${Math.round(cp.span)} mm，已縮成 ${Math.round(cp.span)} mm）`, ` (workpiece width ${Math.round(across)} mm is more than the roller length ${Math.round(cp.span)} mm; reduced to ${Math.round(cp.span)} mm)`);
     if (type === "drum") A = cp.span; else B = cp.span; }
   // the workpiece: built along the first travel direction, standing on the rollers
   const dir0 = norm(sub(pts[Math.min(1, pts.length-1)], pts[0])), side = cross(dir0, up);
@@ -1050,10 +1162,10 @@ function simRestart(S) { S.alarm = null; S.lap++; S.s = S.half; S.s0 = S.half; S
   S.mt.clear(); S.ct.clear(); for (const x of S.st) { x.done = false; x.t = 0; } }
 function simStatus() { const S = sim, el = document.getElementById("simstat");
   el.style.background = S.alarm ? "#dc2626" : S.noteT > 0 ? "#f59e0b" : ""; el.style.color = S.alarm || S.noteT > 0 ? "#fff" : "";
-  if (S.alarm) { el.textContent = "⚠ " + S.alarm.msg + "（按「停止模擬」後可重新開始）"; return; }
+  if (S.alarm) { el.textContent = "⚠ " + S.alarm.msg + TT("（按「停止模擬」後可重新開始）", " (press \"Stop simulation\" to start again)"); return; }
   if (S.noteT > 0) { el.textContent = "⚠ " + S.note; return; }
-  el.textContent = S.gone > 0 ? "工件已離開輸送線，稍後放入下一個" : S.cur ? `工站動作中：${String(S.cur.name).slice(0, 28)}（${(S.cur.t/1000).toFixed(1)} / ${(S.cur.dur/1000).toFixed(1)} 秒）`
-    : `輸送中：${(S.s/1000).toFixed(2)} / ${(S.len/1000).toFixed(2)} m　工站 ${S.st.filter(x => x.done).length}/${S.st.length}${S.warn || ""}`; }
+  el.textContent = S.gone > 0 ? TT("工件已離開輸送線，稍後放入下一個", "The workpiece has left the line; the next one comes shortly") : S.cur ? TT(`工站動作中：${String(S.cur.name).slice(0, 28)}（${(S.cur.t/1000).toFixed(1)} / ${(S.cur.dur/1000).toFixed(1)} 秒）`, `Station working: ${String(S.cur.name).slice(0, 28)} (${(S.cur.t/1000).toFixed(1)} / ${(S.cur.dur/1000).toFixed(1)} s)`)
+    : TT(`輸送中：${(S.s/1000).toFixed(2)} / ${(S.len/1000).toFixed(2)} m　工站 ${S.st.filter(x => x.done).length}/${S.st.length}`, `Conveying: ${(S.s/1000).toFixed(2)} / ${(S.len/1000).toFixed(2)} m   stations ${S.st.filter(x => x.done).length}/${S.st.length}`) + (S.warn || ""); }
 function stepSim(dt) {
   const S = sim; S.active.clear();
   if (S.gone > 0) { S.gone -= dt; if (S.gone <= 0) simRestart(S); return simStatus(); }
@@ -1080,7 +1192,7 @@ function stepSim(dt) {
       const W = S.W, ctr = [W[4]*S.H/2 + W[12], W[5]*S.H/2 + W[13], W[6]*S.H/2 + W[14]];
       const q = S.proj(ctr);
       if (q.d > Math.max(900, 1.5 * S.half)) {                 // set down off the conveyor: it cannot go on
-        S.alarm = {msg: `工件被「${String(c.name).slice(0, 16)}」放到輸送線外，無法繼續輸送`, ids: []}; return simStatus(); }
+        S.alarm = {msg: TT(`工件被「${String(c.name).slice(0, 16)}」放到輸送線外，無法繼續輸送`, `"${String(c.name).slice(0, 16)}" put the workpiece off the line; it cannot be conveyed further`), ids: []}; return simStatus(); }
       // it stays exactly where the station put it (S.off: how far across the rollers the station moved it)
       // and travels straight on from there
       S.s = Math.max(0, Math.min(q.s, S.len - S.half)); S.s0 = S.s;
@@ -1126,34 +1238,59 @@ function stepSim(dt) {
       if (nx_ && nx_.s - S.s < S.half * 1.2) S.stIds.get(nx_).forEach(id => ign.add(id));   // entering the next station
       const b = S.blockers(S.W, ign);
       for (const [id, h] of b.steps) if (!S.steps.has(id)) {
-        S.steps.set(id, h); S.note = `注意：經過「${(D.byId.get(id) || {}).name}」時底部有約 ${h} mm 高低差（${(S.s/1000).toFixed(2)} m），可能卡住`; S.noteT = 4000; }
-      if (b.length) { S.s -= ds; S.alarm = {msg: `工件被「${b.map(id => (D.byId.get(id) || {}).name).filter(Boolean).slice(0, 2).join("、")}」擋住（${(S.s/1000).toFixed(2)} m）`, ids: b};
+        S.steps.set(id, h); S.note = TT(`注意：經過「${(D.byId.get(id) || {}).name}」時底部有約 ${h} mm 高低差（${(S.s/1000).toFixed(2)} m），可能卡住`, `Note: passing "${(D.byId.get(id) || {}).name}" there is a step of about ${h} mm under the workpiece (${(S.s/1000).toFixed(2)} m); it may get stuck`); S.noteT = 4000; }
+      if (b.length) { S.s -= ds; S.alarm = {msg: TT(`工件被「${b.map(id => (D.byId.get(id) || {}).name).filter(Boolean).slice(0, 2).join("、")}」擋住（${(S.s/1000).toFixed(2)} m）`, `The workpiece is blocked by "${b.map(id => (D.byId.get(id) || {}).name).filter(Boolean).slice(0, 2).join(", ")}" (${(S.s/1000).toFixed(2)} m)`), ids: b};
         if (!S.rot) { S.W = S.place(S.atl(S.s), S.s).slice(); S.W[12] += S.off[0]; S.W[13] += S.off[1]; S.W[14] += S.off[2]; }
         return simStatus(); }
       if (!S.rot) { const [g0, g1] = S.gapAt(S.s); const g = g1 - g0;
         if (g < 1e8 && g > 2.2 * S.pitch && !S.gaps.has(g0)) { S.gaps.add(g0);
           const other = S.restsOn(S.W, S.s, false, false);
-          S.note = `注意：${(g0/1000).toFixed(2)} m 處自由滾筒間距 ${Math.round(g)} mm（一般 ${Math.round(S.pitch)} mm）` +
-            (other ? "，中間由其他固定件／輪子承托" : `，底面 ${Math.round(2*S.half)} mm 的工件勉強跨過`); S.noteT = 4000; } }
+          S.note = TT(`注意：${(g0/1000).toFixed(2)} m 處自由滾筒間距 ${Math.round(g)} mm（一般 ${Math.round(S.pitch)} mm）`, `Note: at ${(g0/1000).toFixed(2)} m the free rollers are ${Math.round(g)} mm apart (usually ${Math.round(S.pitch)} mm)`) +
+            (other ? TT("，中間由其他固定件／輪子承托", "; other fixed parts or wheels carry it in between") : TT(`，底面 ${Math.round(2*S.half)} mm 的工件勉強跨過`, `; a workpiece with a ${Math.round(2*S.half)} mm base only just spans it`)); S.noteT = 4000; } }
       if (!S.rot && S.unsupported(S.s, S.W)) {
         const M = S.W.slice(), f = [M[0], M[1], M[2]], c_ = Math.cos(0.35), s2 = Math.sin(0.35);
         // tip forward into the gap (about 20 deg) and drop: it would not get across
         const n_ = [M[4], M[5], M[6]], f2 = add(scl(f, c_), scl(n_, -s2)), n2 = add(scl(n_, c_), scl(f, s2));
         M[0]=f2[0]; M[1]=f2[1]; M[2]=f2[2]; M[4]=n2[0]; M[5]=n2[1]; M[6]=n2[2];
         M[12] -= S.up[0]*60; M[13] -= S.up[1]*60; M[14] -= S.up[2]*60; S.W = M;
-        S.alarm = {msg: `滾筒間隙太大：工件在 ${(S.s/1000).toFixed(2)} m 處重心落在空隙上，會傾倒／卡住`, ids: []}; return simStatus(); }
+        S.alarm = {msg: TT(`滾筒間隙太大：工件在 ${(S.s/1000).toFixed(2)} m 處重心落在空隙上，會傾倒／卡住`, `Roller gap too large: at ${(S.s/1000).toFixed(2)} m the workpiece's centre of gravity is over a gap; it will tip or get stuck`), ids: []}; return simStatus(); }
     }
     // only the rollers under the workpiece turn
     for (let i = 0; i < S.nodes.length; i++) { const sn = S.cum[i];
       if (Math.abs(sn - S.s) <= S.half + S.pitch * 0.6) for (const m of S.nodes[i].ms) { S.mt.set(m, (S.mt.get(m) || 0) + dt * S.v / 300); S.active.add(m); } }
     // the end of the rollers with nothing that stops or takes the workpiece: it would run off
     if (S.s >= S.len - S.half) { S.s = S.len - S.half;
-      S.alarm = {msg: "工件到達輸送線末端：那裡沒有擋停或接收的機構，會從末端掉落", ids: []}; }
+      S.alarm = {msg: TT("工件到達輸送線末端：那裡沒有擋停或接收的機構，會從末端掉落", "The workpiece reached the end of the line: there is no stop or receiving station there, so it falls off"), ids: []}; }
   }
   simStatus();
 }
+// the two side columns fold away; "only 3D" folds both
+function setPanel(which, open) {
+  const app = document.getElementById("app"); app.classList.toggle(which === "side" ? "noside" : "nodet", !open);
+  const both = app.classList.contains("noside") && app.classList.contains("nodet"); app.classList.toggle("focus", both);
+  document.getElementById("focusbtn").textContent = both ? TT("⊞ 顯示兩側欄位", "⊞ Show Panels") : TT("⛶ 只看 3D", "⛶ 3D Only");
+  requestAnimationFrame(frameMain);
+}
+document.getElementById("sidecol").onclick = () => setPanel("side", false);
+document.getElementById("sideopen").onclick = () => setPanel("side", true);
+document.getElementById("detcol").onclick = () => setPanel("det", false);
+document.getElementById("detopen").onclick = () => setPanel("det", true);
+document.getElementById("focusbtn").onclick = () => { const f = document.getElementById("app").classList.contains("focus"); setPanel("side", f); setPanel("det", f); };
+// what to look at first: a short line across the top of the 3D view
+function showBanner() {
+  const n = s => D.markers.filter(m => m.status === s).length, red = n("interference"), chk = n("workpiece") + n("limit");
+  const el = document.getElementById("banner"), tx = document.getElementById("bannertxt");
+  if (!D.markers.length) return;
+  if (red) { el.style.borderLeft = "4px solid #e53935";
+    tx.innerHTML = TT(`發現 <b>${red}</b> 處外部碰撞。點左側清單的紅色項目檢視撞擊過程。`, `Found <b>${red}</b> external collision${red > 1 ? "s" : ""}. Click a red item in the list to see the impact.`); }
+  else { el.style.borderLeft = "4px solid #43a047";
+    tx.innerHTML = TT(`沒有外部碰撞。` + (chk ? `另有 ${chk} 項接觸工件或機構止擋，請確認是否為正常位置。` : ""),
+      `No external collisions.` + (chk ? ` ${chk} item${chk > 1 ? "s" : ""} touch a workpiece or an internal stop; check that these positions are intended.` : "")); }
+  el.style.display = "flex";
+  document.getElementById("bannerx").onclick = () => { el.style.display = "none"; };
+}
 function stopSim() { sim = null; document.getElementById("simstat").style.display = "none";
-  const b = document.getElementById("simplay"); b.textContent = "▶ 模擬產線運作"; b.style.background = "#059669";
+  const b = document.getElementById("simplay"); b.textContent = TT("▶ 模擬工件輸送", "▶ Simulate Flow"); b.style.background = "#059669";
   document.getElementById("linespdwrap").style.display = linePlay ? "flex" : "none"; document.getElementById("markers").style.opacity = linePlay ? 0.35 : 1; frameMain(); }
 // ---------------------------------------------------------------- deleting wrongly detected parts (remembered per job)
 let hidden = new Set();
@@ -1174,7 +1311,7 @@ function applyHidden() {
   let r = document.getElementById("restore");
   if (!r) { r = document.createElement("div"); r.id = "restore"; r.style.cssText = "padding:8px 12px;font-size:13px;color:#556";
     document.getElementById("side").appendChild(r); }
-  r.innerHTML = hidden.size ? `已刪除 ${hidden.size} 個部件 · <a href="#" id="restoreAll">全部還原</a>` : "";
+  r.innerHTML = hidden.size ? TT(`已刪除 ${hidden.size} 個部件 · <a href="#" id="restoreAll">全部還原</a>`, `${hidden.size} moving parts removed · <a href="#" id="restoreAll">Restore all</a>`) : "";
   const ra = document.getElementById("restoreAll"); if (ra) ra.onclick = e => { e.preventDefault(); hidden.clear(); saveHidden(); applyHidden(); };
 }
 
@@ -1187,7 +1324,7 @@ function buildFix() {
     const rows = fx.cands.filter(c => !q || (c.parts + c.base + c.screw).toLowerCase().includes(q)).slice(0, 80);
     box.innerHTML = rows.length ? rows.map(c => `<label style="display:flex;gap:6px;padding:3px 0;align-items:flex-start"><input type="checkbox" data-k="${esc(c.key)}" ${on.has(c.key) ? "checked" : ""}>
       <span>${esc(c.parts || "?")} <span style="color:#889">↔ ${esc(c.base)}（${esc(c.screw)}）</span></span></label>`).join("")
-      : `<div style="color:#889;padding:4px">${fx.cands.length ? "沒有符合的項目" : "這個檔案沒有單螺絲連接的候選"}</div>`;
+      : `<div style="color:#889;padding:4px">${fx.cands.length ? TT("沒有符合的項目", "Nothing matches") : TT("這個檔案沒有單螺絲連接的候選", "This file has no single-screw joints to choose from")}</div>`;
     box.querySelectorAll("input").forEach(e => e.onchange = () => { e.checked ? on.add(e.dataset.k) : on.delete(e.dataset.k); show(e.dataset.k, true); });
     box.querySelectorAll("label").forEach(l => { const k = l.querySelector("input").dataset.k;
       l.onmouseenter = () => show(k, false); l.onmouseleave = () => { fixHot = new Set(); frameMain(); }; }); };
@@ -1207,14 +1344,14 @@ function buildFix() {
   const ov = fx.overrides || {};
   const minus = new Set(ov.not_workpiece || []);
   const auto = (fx.workpieces || []).filter(n => !minus.has(n));
-  document.getElementById("fixw").value = [...new Set([...auto, ...(ov.workpiece || [])])].join("、");
+  document.getElementById("fixw").value = [...new Set([...auto, ...(ov.workpiece || [])])].join(TT("、", ", "));
   document.getElementById("fixgo").onclick = async () => {
     const want = document.getElementById("fixw").value.split(/[,，、]/).map(x => x.trim()).filter(Boolean);
     const body = {pivot_on: [...on], workpiece: want, not_workpiece: (fx.workpieces || []).filter(n => !want.includes(n))};
-    const msg = document.getElementById("fixmsg"); msg.textContent = "送出中…";
+    const msg = document.getElementById("fixmsg"); msg.textContent = TT("送出中…", "Sending…");
     try { const r = await fetch("../reanalyze", {method: "POST", body: JSON.stringify(body)}); const j = await r.json();
-      if (j.ok) location.href = "../"; else msg.textContent = j.error || "無法重新分析"; }
-    catch (e) { msg.textContent = "這個功能需要在 KineSim 程式裡開啟（分享的預覽頁不能重新分析）"; } };
+      if (j.ok) location.href = "../"; else msg.textContent = KS.tr(j.error) || TT("無法重新分析", "Cannot reanalyse"); }
+    catch (e) { msg.textContent = TT("這個功能需要在 KineSim 程式裡開啟（分享的預覽頁不能重新分析）", "This only works inside the KineSim app (a shared preview cannot reanalyse)"); } };
 }
 
 // ---------------------------------------------------------------- motion pop-up
@@ -1224,7 +1361,7 @@ const BASE_RPM = 10, SPIN_MS = 2 * 60000 / BASE_RPM;                   // a free
 const isSpin = m => m.kind === "R" && m.status === "free";
 function showSpeed() {
   const spin = cur && isSpin(cur);
-  document.getElementById("spdlab").textContent = spin ? "轉速" : "速度";
+  document.getElementById("spdlab").textContent = spin ? TT("轉速", "Speed (rpm)") : TT("速度", "Speed");
   document.getElementById("spdval").textContent = spin ? `${(BASE_RPM * popSpeed).toFixed(popSpeed < 1 ? 1 : 0)} rpm` : `×${popSpeed.toFixed(2).replace(/0$/, "")}`;
 }
 function openMarker(m) {
@@ -1234,10 +1371,10 @@ function openMarker(m) {
   const u = m.kind === "R" ? "°" : " mm";
   const rng = m.track.length ? `${m.track[0][0].toFixed(1)} ～ ${m.track[m.track.length-1][0].toFixed(1)}${u}` : "-";
   document.getElementById("minfo").innerHTML =
-    `<b>運動型式</b>${m.driver}<b>評估範圍</b>${m.tested}<b>可動範圍（無干涉）</b>${rng}` +
-    `<b>結果</b>${m.note}` + (m.with ? `<b>碰到的零件</b>${m.with}` : "") +
-    (m.reused ? `<b>備註</b>與其他相同配置的部件共用評估結果` : "") +
-    (m.initial && m.initial.length ? `<b>CAD 初始穿插（已排除）</b>${m.initial.map(x=>x.join(" × ")).join("<br>")}` : "");
+    `<b>${TT("運動型式", "Motion Type")}</b>${m.driver}<b>${TT("總設計行程", "Total Travel")}</b>${m.tested}<b>${TT("安全無碰撞行程", "Collision-Free Travel")}</b>${rng}` +
+    `<b>${TT("檢查結果", "Result")}</b>${m.note}` + (m.with ? `<b>${TT("碰撞對象", "Collides With")}</b>${m.with}` : "") +
+    (m.reused ? `<b>${TT("備註", "Note")}</b>${TT("與其他相同配置的機構共用檢查結果", "Shares its result with identical mechanisms")}` : "") +
+    (m.initial && m.initial.length ? `<b>${TT("CAD 初始貼合面（已自動排除）", "Initial CAD Contacts (Ignored)")}</b>${m.initial.map(x=>x.join(" × ")).join("<br>")}` : "");
   if (!pop) { pop = new Renderer(document.getElementById("gl2"), D); pop.setUp(D.up || [0,1,0]); }
   // camera around the moving parts
   const ids = new Set(m.bodies.flat()); let lo=[1e30,1e30,1e30], hi=[-1e30,-1e30,-1e30];
@@ -1257,18 +1394,18 @@ function openMarker(m) {
   if (w > 0) { const v = norm(sub(c, scl(cs, 1/w)));
     if (Math.hypot(...v) > 0.5) { pop.cam.yaw = Math.atan2(v[0], v[2]) + 0.35; pop.cam.pitch = Math.max(-1.2, Math.min(1.2, Math.asin(v[1]) + 0.25)); } }
   else { pop.cam.yaw = main.cam.yaw; pop.cam.pitch = main.cam.pitch; }
-  playing = true; document.getElementById("play").textContent = "暫停"; popT = 0; phase = 0; showSpeed();
+  playing = true; document.getElementById("play").textContent = TT("暫停", "Pause"); popT = 0; phase = 0; showSpeed();
   // nothing drives it: it waits where it is drawn, and the slider is the hand that pushes it
   let hint = document.getElementById("handhint");
   if (!hint) { hint = document.createElement("div"); hint.id = "handhint";
     hint.style.cssText = "font-size:12.5px;color:#7c2d12;background:#ffedd5;border-radius:6px;padding:4px 8px;margin:0 0 6px";
     document.getElementById("mctl").before(hint); }
   hint.style.display = m.powered === false ? "block" : "none";
-  hint.textContent = "✋ 沒有找到馬達或氣缸帶動它：拖曳下方滑桿，就像用手推動它（例如開門、關門）";
+  hint.textContent = TT("手動（無驅動）：沒有馬達或氣缸連接。拖曳下方滑桿，就像用手推它（例如開門）。", "Manual / Free: no motor or cylinder is connected. Drag the slider below as if pushing it by hand (e.g. a door).");
   if (m.powered === false && m.track.length > 1 && !isSpin(m)) {
     let k0 = 0; m.track.forEach((t, k) => { if (Math.abs(t[0]) < Math.abs(m.track[k0][0])) k0 = k; });
-    playing = false; phase = k0 / (m.track.length - 1); document.getElementById("play").textContent = "播放"; }
-  const ph = location.hash.match(/ph=([\d.]+)/); if (ph) { playing = false; phase = +ph[1]; document.getElementById("play").textContent = "播放"; }
+    playing = false; phase = k0 / (m.track.length - 1); document.getElementById("play").textContent = TT("播放", "Play"); }
+  const ph = location.hash.match(/ph=([\d.]+)/); if (ph) { playing = false; phase = +ph[1]; document.getElementById("play").textContent = TT("播放", "Play"); }
 }
 function poseItems(m, f) {
   const fr = m.track[f], items = [], hits = new Set(m.hits), live = f >= 0 && m.status !== "free";
@@ -1323,15 +1460,15 @@ function doHover() {
   const I = pickRay(x, y);
   if (!I) { tip.style.display = "none"; setHover(null); c.classList.remove("can-grab"); return; }
   const o = ownerOf(I.id), m = o && o.m;
-  let html = `<b>${esc_(I.name || "零件")}</b>`;
+  let html = `<b>${esc_(I.name || TT("零件", "Part"))}</b>`;
   if (m) { const v = live === m ? live.track[liveF][0] : held.has(m) ? m.track[held.get(m)][0] : null;
-    html += `<br><span style="color:${m.color}">●</span> ${esc_(m.status_text)} · ${esc_(m.driver.replace(/（.*?）/g, ""))}` +
-      (v != null ? ` · 目前 ${v.toFixed(1)}${m.kind === "R" ? "°" : " mm"}` : "") +
-      `<br><span style="color:#fdba74">拖曳即可移動${m.powered === false ? "（沒有動力源，用手推）" : ""}</span>`; }
-  else html += `<br><span style="color:#cbd5e1">固定不動</span>`;
+    html += `<br><span style="color:${m.color}">●</span> ${esc_(m.status_text)} · ${esc_(noParen(m.driver))}` +
+      (v != null ? ` · ${TT("目前", "now")} ${v.toFixed(1)}${m.kind === "R" ? "°" : " mm"}` : "") +
+      `<br><span style="color:#fdba74">${live === m ? TT("拖曳即可移動", "Drag to move") : TT("點一下選取，選取後才能拖曳", "Click to select; drag once selected")}${m.powered === false ? TT("（手動）", " (manual)") : ""}</span>`; }
+  else html += `<br><span style="color:#cbd5e1">${TT("固定不動", "Fixed")}</span>`;
   tip.innerHTML = html; tip.style.display = "block";
   tip.style.left = Math.min(x + 16, c.clientWidth - tip.offsetWidth - 8) + "px"; tip.style.top = Math.max(8, y - tip.offsetHeight - 10) + "px";
-  setHover(m || null); c.classList.toggle("can-grab", !!m);
+  setHover(m || null); c.classList.toggle("can-grab", !!m && live === m); c.style.cursor = m && live !== m ? "pointer" : "";
 }
 function restFrame(m) {                  // the frame closest to where the CAD drew it
   if (m._rest == null) { let k0 = 0; m.track.forEach((t, k) => { if (Math.abs(t[0]) < Math.abs(m.track[k0][0])) k0 = k; }); m._rest = k0; }
@@ -1352,14 +1489,13 @@ function setupDrag() {
     if (!I || !pickRay.hit) return false;
     const o = ownerOf(I.id); if (!o) return false;
     const m = o.m, f0 = frameOf(m), n = m.track.length;
+    if (live !== m) return false;                    // only the selected mechanism can be dragged: anything else turns the view
     // the grabbed point in the moving body's own frame, then where it is on screen at every frame
     const P0 = M4.fromPose(m.track[f0][o.bi+1]), Pi = M4.rinv(P0), w = pickRay.hit;
     const loc = [Pi[0]*w[0]+Pi[4]*w[1]+Pi[8]*w[2]+Pi[12], Pi[1]*w[0]+Pi[5]*w[1]+Pi[9]*w[2]+Pi[13], Pi[2]*w[0]+Pi[6]*w[1]+Pi[10]*w[2]+Pi[14]];
     const scr = m.track.map(fr => { const Q = M4.fromPose(fr[o.bi+1]);
       return main.project([Q[0]*loc[0]+Q[4]*loc[1]+Q[8]*loc[2]+Q[12], Q[1]*loc[0]+Q[5]*loc[1]+Q[9]*loc[2]+Q[13], Q[2]*loc[0]+Q[6]*loc[1]+Q[10]*loc[2]+Q[14]]); });
-    if (live !== m) { openLive(m, false);            // grabbed by hand: keep the scene as it is (透視 stays off)
-      liveXray = false; document.getElementById("livexray").textContent = "透視：關"; }
-    livePlaying = false; document.getElementById("liveplay").textContent = "播放";
+    livePlaying = false; document.getElementById("liveplay").textContent = TT("播放", "Play");
     drag = {m, f: f0, scr, rc, n, spin: isSpin(m)};
     main.c.classList.add("grabbing"); document.getElementById("tip").style.display = "none";
     return true; };
@@ -1374,8 +1510,18 @@ function setupDrag() {
     drag.f = best; livePhase = n > 1 ? best / (n - 1) : 0; liveTick(0); held.set(drag.m, best); frameMain(); };
   main.ondrop = () => { if (drag) held.set(drag.m, drag.f); drag = null; main.c.classList.remove("grabbing"); };
   document.getElementById("expl").oninput = e => { explode = e.target.value / 100; if (live) closeLive(); frameMain(); };
-  document.getElementById("mktoggle").onclick = () => { const b = document.getElementById("mktoggle"), off = !b.classList.contains("off");
-    b.classList.toggle("off", off); document.getElementById("markers").style.display = off ? "none" : ""; };
+  const mkLabel = () => { const b = document.getElementById("mktoggle");
+    b.textContent = [TT("● 燈號：需注意", "● Markers: Issues"), TT("● 燈號：全部", "● Markers: All"), TT("○ 燈號：關", "○ Markers: Off")][mkMode];
+    b.classList.toggle("off", mkMode === 2); document.getElementById("markers").style.display = mkMode === 2 ? "none" : ""; };
+  document.getElementById("mktoggle").onclick = () => { mkMode = (mkMode + 1) % 3; mkLabel(); frameMain(); }; mkLabel();
+  // a click (not a drag) on a moving part selects it
+  let dn = null;
+  main.c.addEventListener("pointerdown", e => { dn = [e.clientX, e.clientY]; });
+  main.c.addEventListener("pointerup", e => {
+    if (pickMode || linePlay || sim || drag || !dn || e.button !== 0 || Math.hypot(e.clientX - dn[0], e.clientY - dn[1]) > 4) return;
+    const rc = main.c.getBoundingClientRect(), I = pickRay(e.clientX - rc.left, e.clientY - rc.top), o = I && ownerOf(I.id);
+    if (o && o.m !== live) { openLive(o.m, false); liveXray = false;
+      document.getElementById("livexray").textContent = TT("透視外殼：關", "X-Ray Housing: off"); frameMain(); doHover(); } });
 }
 // ---------------------------------------------------------------- pick parts and correct the recognition there
 let pickMode = false;
@@ -1414,14 +1560,14 @@ function pickRay(x, y) {                // the part under screen point (x, y), o
 function partState(id) {                // what the program currently thinks of one part
   const fx = D.fix || {}, ov = fx.overrides || {}, I = D.byId.get(id), nm = I ? I.name : "";
   const mine = [];
-  if ((ov.free_parts || []).includes(id)) mine.push("你已指定：會動");
-  if ((ov.fix_parts || []).includes(id)) mine.push("你已指定：不會動");
-  if ((ov.same_body || []).some(g => g.includes(id))) mine.push("你已指定：同一整體");
+  if ((ov.free_parts || []).includes(id)) mine.push(TT("你已指定：會動", "You set: moves"));
+  if ((ov.fix_parts || []).includes(id)) mine.push(TT("你已指定：不會動", "You set: fixed"));
+  if ((ov.same_body || []).some(g => g.includes(id))) mine.push(TT("你已指定：同一整體", "You set: one body"));
   let st;
-  if ((fx.workpieces || []).includes(nm) || (ov.workpiece || []).includes(nm)) st = "目前判定：工件";
+  if ((fx.workpieces || []).includes(nm) || (ov.workpiece || []).includes(nm)) st = TT("目前判定：工件", "Now: workpiece");
   else { const ms = D.markers.filter(m => m.bodies.some(b => b.includes(id)));
-    st = ms.length ? "目前判定：會動（" + [...new Set(ms.map(m => m.driver))].slice(0, 2).join("、") + "）" : "目前判定：固定，不會動"; }
-  return st + (mine.length ? "　" + mine.join("、") : "");
+    st = ms.length ? TT("目前判定：會動（", "Now: moves (") + [...new Set(ms.map(m => m.driver))].slice(0, 2).join(TT("、", ", ")) + TT("）", ")") : TT("目前判定：固定，不會動", "Now: fixed, does not move"); }
+  return st + (mine.length ? "　" + mine.join(TT("、", ", ")) : "");
 }
 function drawPickList() {
   const esc = t => String(t).replace(/[&<>"]/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[ch]));
@@ -1429,8 +1575,8 @@ function drawPickList() {
   box.innerHTML = picked.size ? [...picked].map(id => { const I = D.byId.get(id);
     return `<div style="display:flex;gap:6px;align-items:flex-start;padding:3px 0;border-bottom:1px solid #f0f2f6">
       <div style="flex:1"><div>${esc(I ? I.name : id)}</div><div style="color:#778;font-size:12px">${esc(partState(id))}</div></div>
-      <button data-id="${id}" title="取消選取" style="border:0;background:none;cursor:pointer;color:#999">✕</button></div>`; }).join("")
-    : `<div style="color:#889;padding:4px">還沒有選取零件：在左邊 3D 畫面點一下零件</div>`;
+      <button data-id="${id}" title="${TT("取消選取", "Deselect")}" style="border:0;background:none;cursor:pointer;color:#999">✕</button></div>`; }).join("")
+    : `<div style="color:#889;padding:4px">${TT("還沒有選取零件：在左邊 3D 畫面點一下零件", "No parts picked yet: click a part in the 3D view on the left")}</div>`;
   box.querySelectorAll("button").forEach(b => b.onclick = () => { picked.delete(+b.dataset.id); drawPickList(); frameMain(); });
 }
 function setPickMode(on) {
@@ -1438,10 +1584,10 @@ function setPickMode(on) {
   if (on) { if (sim) stopSim(); if (linePlay) document.getElementById("lineplay").click(); }
   document.getElementById("pickpanel").style.display = on ? "block" : "none";
   document.getElementById("markers").style.opacity = on ? 0.25 : 1;
-  const b = document.getElementById("pickbtn"); b.textContent = on ? "■ 結束指定" : "🎯 指定重新辨識";
+  const b = document.getElementById("pickbtn"); b.textContent = on ? TT("■ 結束重新辨識", "■ Finish Re-detect") : TT("重新辨識機構", "Re-detect Parts");
   const notes = (D.fix && D.fix.notes) || [], nb = document.getElementById("picknotes");
   nb.style.display = on && notes.length ? "block" : "none";
-  nb.innerHTML = "上次指定的結果：<br>" + notes.map(n => String(n).replace(/[&<>]/g, "")).join("<br>");
+  nb.innerHTML = TT("上次指定的結果：", "Result of your last correction:") + "<br>" + notes.map(n => KS.tr(String(n)).replace(/[&<>]/g, "")).join("<br>");
   document.getElementById("pickmsg").textContent = "";
   drawPickList(); frameMain();
 }
@@ -1450,14 +1596,14 @@ document.getElementById("pickexit").onclick = () => setPickMode(false);
 document.getElementById("pickclear").onclick = () => { picked.clear(); drawPickList(); frameMain(); };
 document.getElementById("pickgo").onclick = async () => {
   const msg = document.getElementById("pickmsg");
-  if (!picked.size) { msg.textContent = "請先在 3D 畫面點選零件"; return; }
+  if (!picked.size) { msg.textContent = TT("請先在 3D 畫面點選零件", "First click parts in the 3D view"); return; }
   const mode = document.querySelector('input[name="pickmode"]:checked').value;
-  if (mode === "same" && picked.size < 2) { msg.textContent = "「同一個整體」至少要選兩個零件"; return; }
+  if (mode === "same" && picked.size < 2) { msg.textContent = TT("「同一個整體」至少要選兩個零件", "\"One body\" needs at least two parts"); return; }
   const ids = [...picked], names = [...new Set(ids.map(id => (D.byId.get(id) || {}).name).filter(Boolean))];
-  msg.style.color = "#556"; msg.textContent = "送出中…";
+  msg.style.color = "#556"; msg.textContent = TT("送出中…", "Sending…");
   try { const r = await fetch("../reanalyze", {method: "POST", body: JSON.stringify({region: {mode, ids, names}})}); const j = await r.json();
-    if (j.ok) location.href = "../"; else { msg.style.color = "#b91c1c"; msg.textContent = j.error || "無法重新辨識"; } }
-  catch (e) { msg.style.color = "#b91c1c"; msg.textContent = "這個功能需要在 KineSim 程式裡開啟（分享的預覽頁不能重新辨識）"; }
+    if (j.ok) location.href = "../"; else { msg.style.color = "#b91c1c"; msg.textContent = KS.tr(j.error) || TT("無法重新辨識", "Cannot re-recognize"); } }
+  catch (e) { msg.style.color = "#b91c1c"; msg.textContent = TT("這個功能需要在 KineSim 程式裡開啟（分享的預覽頁不能重新辨識）", "This only works inside the KineSim app (a shared preview cannot re-recognize)"); }
 };
 (() => {                                 // a click (not a drag) on the 3D view picks a part
   const c = document.getElementById("gl"); let down = null;
@@ -1473,12 +1619,12 @@ document.getElementById("lineplay").onclick = () => {
   linePlay = !linePlay; lineT = 0;
   document.getElementById("linespdwrap").style.display = linePlay ? "flex" : "none";
   const b = document.getElementById("lineplay");
-  b.textContent = linePlay ? "■ 停止" : "▶ 整條產線運動"; b.style.background = linePlay ? "#dc2626" : "#2563eb";
+  b.textContent = linePlay ? TT("■ 停止", "■ Stop") : TT("▶ 測試所有驅動機構", "▶ Cycle All Drives"); b.style.background = linePlay ? "#dc2626" : "#2563eb";
   document.getElementById("markers").style.opacity = linePlay ? 0.35 : 1;
   frameMain();
 };
 const wpSync = () => { const d = document.getElementById("wpType").value === "drum";
-  document.getElementById("wpAl").textContent = d ? "直徑 (mm)" : "長 (mm)"; document.getElementById("wpBl").style.visibility = d ? "hidden" : "visible";
+  document.getElementById("wpAl").textContent = d ? TT("直徑 (mm)", "Diameter (mm)") : TT("長 (mm)", "Length (mm)"); document.getElementById("wpBl").style.visibility = d ? "hidden" : "visible";
   document.getElementById("wpB").style.visibility = d ? "hidden" : "visible";
   if (d && +document.getElementById("wpH").value < 300) { document.getElementById("wpA").value = 580; document.getElementById("wpH").value = 900; }
   if (!d && +document.getElementById("wpH").value > 600 && document.getElementById("wpType").value === "pallet") { document.getElementById("wpA").value = 1200; document.getElementById("wpH").value = 150; } };
@@ -1492,32 +1638,38 @@ document.getElementById("simplay").onclick = () => {
   if (!hint) { hint = document.createElement("div"); hint.id = "simhint"; hint.style.cssText = "color:#556;font-size:12.5px;margin-top:6px";
     document.getElementById("simmsg").before(hint); }
   const cp = conveyorPath();             // the workpiece is put in the middle of the rollers and may not be wider than them
-  hint.textContent = cp && cp.span ? `輸送滾筒長約 ${Math.round(cp.span)} mm：工件放在滾筒正中央，寬度（桶為直徑）不能超過這個長度` : ""; };
+  hint.textContent = cp && cp.span ? TT(`輸送滾筒長約 ${Math.round(cp.span)} mm：工件放在滾筒正中央，寬度（桶為直徑）不能超過這個長度`, `The conveyor rollers are about ${Math.round(cp.span)} mm long: the workpiece sits in the middle, and its width (a drum's diameter) cannot be more than that`) : ""; };
 document.getElementById("simcancel").onclick = () => { document.getElementById("simdlg").style.display = "none"; };
 document.getElementById("simgo").onclick = () => {
   const g = id => +document.getElementById(id).value;
   const A = g("wpA"), B = g("wpB"), H = g("wpH"), v = g("wpV");
-  if (!(A > 0 && H > 0 && v > 0 && (B > 0 || document.getElementById("wpType").value === "drum"))) { document.getElementById("simmsg").textContent = "請輸入大於 0 的尺寸與速度"; return; }
+  if (!(A > 0 && H > 0 && v > 0 && (B > 0 || document.getElementById("wpType").value === "drum"))) { document.getElementById("simmsg").textContent = TT("請輸入大於 0 的尺寸與速度", "Enter sizes and a speed greater than 0"); return; }
   const err = startSim(document.getElementById("wpType").value, A, B, H, v, document.getElementById("wpRev").checked);
   if (err) { document.getElementById("simmsg").textContent = err; return; }
   document.getElementById("simdlg").style.display = "none"; document.getElementById("simstat").style.display = "block";
-  const b = document.getElementById("simplay"); b.textContent = "■ 停止模擬"; b.style.background = "#dc2626";
+  const b = document.getElementById("simplay"); b.textContent = TT("■ 停止模擬", "■ Stop Simulation"); b.style.background = "#dc2626";
   document.getElementById("linespdwrap").style.display = "flex"; document.getElementById("markers").style.opacity = 0.35; };
 document.getElementById("delmk").onclick = () => { if (!cur) return; hidden.add(cur.id); saveHidden();
   document.getElementById("modal").classList.remove("on"); cur = null; applyHidden(); };
 document.getElementById("close").onclick = () => { document.getElementById("modal").classList.remove("on"); cur = null; };
-document.getElementById("play").onclick = () => { playing = !playing; document.getElementById("play").textContent = playing ? "暫停" : "播放";
+document.getElementById("play").onclick = () => { playing = !playing; document.getElementById("play").textContent = playing ? TT("暫停", "Pause") : TT("播放", "Play");
   if (playing) popT = phase * (cur && isSpin(cur) ? SPIN_MS : 4000); };
 const spdOf = v => Math.pow(2, v / 10);                                // slider -20..20 -> x0.25 .. x4
 document.getElementById("spd").oninput = e => { popSpeed = spdOf(+e.target.value); showSpeed(); };
 document.getElementById("linespd").oninput = e => { lineSpeed = spdOf(+e.target.value);
   document.getElementById("linespdval").textContent = "×" + lineSpeed.toFixed(2).replace(/0$/, ""); };
-document.getElementById("scrub").oninput = e => { playing = false; document.getElementById("play").textContent = "播放"; phase = e.target.value/1000; };
+document.getElementById("scrub").oninput = e => { playing = false; document.getElementById("play").textContent = TT("播放", "Play"); phase = e.target.value/1000; };
 
 (async () => {
   try {
     D = await load();
-    document.getElementById("title").textContent = D.title + `（${D.instances.length} 個零件）`;
+    for (const m of D.markers) { m._guess = /待確認/.test(m.driver || ""); if (ST[m.status]) m.status_text = ST[m.status][1]; }
+    if (window.KS && KS.en) {             // analysis texts are written in Chinese; show them in English
+      for (const m of D.markers) for (const k of ["driver", "note", "drive_why", "status_text", "tested"]) if (m[k]) m[k] = KS.tr(m[k]);
+    }
+    const setTitle = name => { document.getElementById("title").textContent = name + TT(` · ${D.instances.length} 個零件`, ` · ${D.instances.length} parts`); };
+    setTitle(window.KS ? KS.tr(D.title) : D.title);
+    if (location.pathname.startsWith("/job/")) fetch("../status.json").then(r => r.json()).then(j => { if (j && j.name) { setTitle(j.name); document.title = j.name + " – KineSim"; } }).catch(() => {});
     main = new Renderer(document.getElementById("gl"), D);
     main.setUp(D.up || [0,1,0]); main.fit(D.bbox[0], D.bbox[1]); main.onchange = () => requestAnimationFrame(frameMain);
     setupDrag(); setupGizmo();
@@ -1541,7 +1693,10 @@ document.getElementById("scrub").oninput = e => { playing = false; document.getE
       if (hv) { ev("pointermove", +hv[1], +hv[2]); }
     } catch (err) { document.title = "ERR " + err; } }, 300);
     window.addEventListener("resize", () => requestAnimationFrame(frameMain));
-    buildChips(); buildList(); frameMain();
+    buildChips(); buildList(); detEmpty(); detShow(null); frameMain(); showBanner();
+    // flow simulation only where there is a conveyor to carry a workpiece
+    let cp = null; try { cp = conveyorPath(); } catch (e) { }
+    document.getElementById("simplay").style.display = cp ? "" : "none";
     await loadHidden(); if (hidden.size) applyHidden();
     buildFix();
     document.getElementById("loading").style.display = "none";
@@ -1584,10 +1739,45 @@ document.getElementById("scrub").oninput = e => { playing = false; document.getE
     if (pk) { setPickMode(true); const I = pickRay(+pk[1], +pk[2]); if (I) picked.add(I.id); drawPickList(); frameMain();
       const pre = document.createElement("pre"); pre.id = "pickdbg"; pre.textContent = "PICK" + JSON.stringify(I ? [I.id, I.name, partState(I.id)] : null) + "END"; document.body.appendChild(pre); }
     requestAnimationFrame(tick);
-  } catch (e) { document.getElementById("loading").textContent = "載入失敗：" + e; }
+  } catch (e) { document.getElementById("loading").textContent = TT("載入失敗：", "Loading failed: ") + e; }
 })();
 </script>
-<a id="homebtn" href="/" style="display:none;position:fixed;left:12px;bottom:12px;z-index:50;background:#fff;color:#1d2330;padding:8px 14px;border-radius:10px;box-shadow:0 2px 8px rgba(0,0,0,.15);font-size:14px;text-decoration:none">← 回首頁</a>
-<script>if(location.pathname.startsWith("/job/"))document.getElementById("homebtn").style.display="block";</script>
+<script>if(location.pathname.startsWith("/job/"))document.getElementById("homebtn").style.display="";</script>
+<script>
+KS.addUI({
+  "運動評估": "Motion check", "← 首頁": "← Home", "▶ 測試所有驅動機構": "▶ Cycle All Drives", "▶ 模擬工件輸送": "▶ Simulate Flow",
+  "讓所有有動力的機構同時來回動作，檢視整台機器的基本運動狀態。": "Moves all powered actuators back and forth together to preview the overall machine motion.",
+  "放置虛擬工件沿滾筒前進並觸發各工站動作，檢查是否卡料或掉落。": "Sends a virtual workpiece along the rollers through the stations to check for jams or drops.",
+  "重新辨識機構": "Re-detect Parts", "自動辨識有誤時：在 3D 畫面點選零件，告訴程式它實際上是怎樣": "When detection is wrong: click parts in 3D and tell KineSim what they really are",
+  "把零件往外拉開，看得到裡面": "Pull the parts apart to see inside", "爆炸圖": "Explode View",
+  "3D 畫面上的狀態圓點：只顯示需注意的項目／全部顯示／關閉": "Status dots in 3D: issues only / all / off",
+  "收起左右兩欄，只看 3D 畫面": "Fold both side panels and show only the 3D view", "⛶ 只看 3D": "⛶ 3D Only",
+  "收起此欄": "Fold this panel", "展開清單": "Show the list", "» 清單": "» List", "展開詳細資料": "Show the details", "詳細 «": "Details «", "詳細資料": "Details",
+  "速度": "Speed", "載入模型中…": "Loading model…", "拖曳旋轉模型；點 X／Y／Z 從那個方向看": "Drag to rotate; click X / Y / Z to look from that side", "關閉": "Close",
+  "點一下零件即可選取 ·": "Click a part to select it ·", "選取後拖曳亮起的零件可測試移動": "Drag the highlighted part once selected to test its motion",
+  "· 左鍵拖曳旋轉 · 右鍵平移 · 滾輪縮放": "· Left-drag to orbit · Right-drag to pan · Scroll to zoom",
+  "其他零件變透明，看得到被擋住的碰撞": "Make the other parts see-through to show hidden collisions", "透視外殼：開": "X-Ray Housing: on",
+  "放回 CAD 圖面上的位置": "Put it back where the CAD drawing has it", "回到原位": "Reset Position", "播放": "Play", "暫停": "Pause", "取消選取": "Deselect",
+  "在獨立的放大視窗中播放這個機構": "Play this mechanism in a separate, larger window", "放大檢視": "Close-up",
+  "辨識錯誤時：把它當成固定件，不再列出": "If detection is wrong: treat it as a fixed part and stop listing it", "這不是可動機構": "Not a Mechanism",
+  "1. 在 3D 畫面點選辨識錯誤的零件（可點多個，再點一次取消）。2. 選擇它實際上是怎樣。3. 按「重新辨識」。只重算這一區，其他結果沿用。":
+    "1. Click the wrongly detected parts in 3D (several are fine; click again to deselect). 2. Choose what they really are. 3. Press \"Re-detect\". Only this area is recomputed; the rest is reused.",
+  "這些零件實際上：": "These parts actually:", "會動（目前被當成固定）": "move (now treated as fixed)",
+  "不會動（固定在旁邊的機架上）": "do not move (fixed to the frame next to them)", "是同一個整體（一起動，不分開）": "are one body (move together)",
+  "是工件（被輸送、被夾的物品）": "are a workpiece (conveyed or gripped)", "不是工件": "are not a workpiece",
+  "不算障礙物（例如實機沒有的擋塊，碰到也不停）": "are not an obstacle (e.g. a stop the real machine does not have)",
+  "取消我之前對它們的指定": "undo my earlier settings for them", "清除選取": "Clear", "結束": "Done", "重新辨識": "Re-detect",
+  "可動機構": "Mechanisms", "動力學與負載估算": "Dynamics & Load Estimates", "手動修正機構（辨識有誤時）": "Manual Override (If Detection Is Wrong)",
+  "只用一根螺絲連接的零件，圖面上看不出是鎖死還是當轉軸，預設視為鎖死。實際上會轉動的請勾選：": "A part held by a single screw could be clamped or turn on it; it is treated as clamped. Tick the ones that actually turn:",
+  "搜尋零件名稱…": "Search part names…", "工件（零件名稱，以逗號分隔；自動判定的已填入）：": "Workpieces (part names, comma-separated; detected ones are filled in):",
+  "套用並重新分析": "Apply & Re-check", "模擬工件輸送：設定虛擬工件": "Simulate Flow: set up a virtual workpiece",
+  "虛擬工件從輸送線起點出發，沿滾筒前進；經過的滾筒與工站會依序動作，用來檢查是否卡料或掉落。": "The virtual workpiece starts at the beginning of the conveyor and travels along the rollers; the rollers and stations it passes act in turn, so you can check for jams or drops.",
+  "類型": "Type", "棧板": "Pallet", "桶": "Drum", "箱": "Box", "長 (mm)": "Length (mm)", "寬 (mm)": "Width (mm)", "高 (mm)": "Height (mm)",
+  "速度 (mm/s)": "Speed (mm/s)", "方向": "Direction", "從另一端進入": "enter from the other end", "取消": "Cancel", "開始": "Start"
+});
+KS.translateDom(document.body);
+document.getElementById("langbtn").textContent = KS.en ? "中文" : "English";
+if (KS.en) document.getElementById("focusbtn").textContent = "⛶ 3D Only";
+</script>
 </body>
 </html>

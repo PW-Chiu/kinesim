@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KineSim 介面設計方案比較</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:-apple-system,"Segoe UI","Microsoft JhengHei","PingFang TC",sans-serif;background:#e9ecf1;color:#1d2330}
+header{position:sticky;top:0;z-index:20;background:#1d2330;color:#fff;padding:12px 20px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+header h1{font-size:17px;margin:0 12px 0 0}.tab{border:1px solid #475569;background:transparent;color:#cbd5e1;border-radius:999px;padding:6px 14px;cursor:pointer;font:inherit;font-size:14px}
+.tab.on{background:#fff;color:#1d2330;border-color:#fff;font-weight:600}
+main{max-width:1240px;margin:0 auto;padding:20px}
+.opt{display:none}.opt.on{display:block}
+.intro{background:#fff;border-radius:12px;padding:16px 20px;margin-bottom:18px;line-height:1.6;font-size:14px}
+.intro h2{margin:0 0 6px;font-size:20px}.pros{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:8px}
+.pros div{background:#f8fafc;border-radius:8px;padding:8px 12px}.pros b{display:block;margin-bottom:2px}
+.lbl{font-size:13px;font-weight:700;color:#475569;margin:22px 0 8px;letter-spacing:.5px}
+.screen{border-radius:10px;overflow:hidden;box-shadow:0 6px 24px rgba(0,0,0,.14);background:#f4f5f7;position:relative}
+.win{height:26px;background:#d8dde5;display:flex;align-items:center;gap:6px;padding:0 10px}.win i{width:10px;height:10px;border-radius:50%;background:#aab2bf;display:block}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;vertical-align:-1px}
+.r{background:#e53935}.o{background:#fb8c00}.y{background:#fbc02d}.g{background:#43a047}
+.btn{display:inline-block;border-radius:8px;padding:7px 14px;font-size:13px;font-weight:600;border:0}
+.blue{background:#2563eb;color:#fff}.green{background:#059669;color:#fff}.ghost{background:#fff;border:1px solid #d0d5dd;color:#1d2330}
+.mute{color:#6b7280;font-size:12.5px}
+/* fake 3D canvas */
+.cv{position:relative;background:linear-gradient(#eef1f5,#dfe4eb);overflow:hidden}
+.cv .m{position:absolute;background:#b9bfc9;border-radius:3px;box-shadow:inset 0 -6px 0 rgba(0,0,0,.08)}
+.cv .hl{background:#f59e0b}.cv .hit{background:#ef4444}
+.pin{position:absolute;width:14px;height:14px;border-radius:50%;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)}
+.card{background:#fff;border-radius:10px;box-shadow:0 1px 6px rgba(0,0,0,.08)}
+.tag{display:inline-block;border-radius:999px;padding:1px 9px;font-size:11.5px;font-weight:600}
+.tr{background:#fee2e2;color:#b91c1c}.tg{background:#dcfce7;color:#15803d}.to{background:#ffedd5;color:#c2410c}.tb{background:#dbeafe;color:#1d4ed8}
+.note{font-size:12.5px;color:#475569;background:#fff7ed;border-left:3px solid #fb923c;padding:6px 10px;margin-top:8px;border-radius:4px}
+.dark{background:#111827;color:#e5e7eb}.dark .mute{color:#9ca3af}
+</style></head><body>
+<header><h1>KineSim 介面設計方案</h1>
+<button class="tab on" data-o="A">方案 A｜清單導覽</button>
+<button class="tab" data-o="B">方案 B｜儀表板</button>
+<button class="tab" data-o="C">方案 C｜報告優先</button>
+<span class="mute" style="color:#94a3b8;margin-left:auto">示意圖，資料為虛構範例；實作時中英文都會提供</span></header>
+<main>
+
+<!-- ======================================================= A -->
+<section class="opt on" id="A">
+<div class="intro"><h2>方案 A｜清單導覽（與 Gemini 討論的版本）</h2>
+保留目前的版面（左側 3D、右側清單），但重新整理資訊：右側清單把有問題的項目排在最上面，無碰撞的收合起來；每張卡片只寫「是什麼、怎麼動、撞到誰、誰帶動」；3D 上方用一行提示告訴使用者先看哪裡。
+<div class="pros"><div><b>優點</b>改動最小，現有使用者不用重新學；開啟後馬上知道先看哪一項。</div><div><b>缺點</b>3D 畫面仍是主角，第一次使用的人可能不知道要先看清單。</div></div></div>
+
+<div class="lbl">首頁</div>
+<div class="screen"><div class="win"><i></i><i></i><i></i></div>
+ <div style="display:flex;justify-content:space-between;padding:10px 20px;background:#fff;border-bottom:1px solid #e5e7eb"><b><span style="color:#2563eb">◆</span> KineSim</b><span class="btn ghost" style="padding:3px 10px">English</span></div>
+ <div style="max-width:720px;margin:20px auto;padding:0 16px 20px">
+  <div class="card" style="padding:22px"><div style="font-size:22px;font-weight:700">組立件運動與碰撞檢查</div>
+   <div style="color:#4b5563;margin:6px 0 14px">拖入 3D STEP 組立檔，自動辨識可動機構、掃描完整行程並標出碰撞位置。</div>
+   <div style="border:2px dashed #b9c0cc;border-radius:12px;padding:26px;text-align:center;color:#4b5563"><div style="font-size:28px;color:#93a1b5">⇪</div>將 .step 或 .stp 組立檔拖曳至此<br><span class="btn blue" style="margin-top:10px">選擇檔案</span></div>
+   <div style="margin-top:12px;font-size:13px;font-weight:600;color:#374151">▸ 進階設定：工件負載與摩擦係數（選填）</div></div>
+  <div class="card" style="padding:18px 22px;margin-top:14px"><b>最近檢查紀錄</b>
+   <div style="display:flex;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid #eef0f3;font-size:14px"><b style="flex:1;color:#2563eb">Conveyor_Line_A.step</b><span class="tag tr">2 處碰撞</span><span class="mute">35 MB</span></div>
+   <div style="display:flex;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid #eef0f3;font-size:14px"><b style="flex:1;color:#2563eb">Gripper_Station.stp</b><span class="tag tg">無碰撞</span><span class="tag to">3 項待確認</span><span class="mute">12 MB</span></div>
+   <div style="display:flex;gap:10px;align-items:center;padding:9px 0;font-size:14px"><b style="flex:1;color:#2563eb">3D_Printer_Frame.step</b><span class="tag tb">檢查中… 掃描完整運動行程</span><span class="mute">8 MB</span></div></div></div></div>
+
+<div class="lbl">分析進度頁</div>
+<div class="screen"><div class="win"><i></i><i></i><i></i></div>
+ <div style="max-width:640px;margin:20px auto 24px;padding:20px 24px" class="card">
+  <div style="color:#2563eb;font-size:13px">← 返回首頁（背景繼續運算）</div>
+  <div style="font-size:19px;font-weight:700;margin-top:8px">正在檢查機構運動...</div><div class="mute">Conveyor_Line_A.step</div>
+  <div style="height:12px;background:#e8ebf0;border-radius:6px;margin:12px 0 6px"><div style="width:62%;height:100%;background:#2563eb;border-radius:6px"></div></div>
+  <div style="display:flex;justify-content:space-between;font-size:13px"><b>62%</b><span>已耗時：02:14 · 本階段預估剩餘：約 45 秒</span></div>
+  <div style="font-size:14px;line-height:2;margin-top:8px"><div style="color:#16a34a">✔ 1. 讀取 3D 模型與網格</div><div style="color:#16a34a">✔ 2. 偵測零件接觸關係</div><div style="color:#16a34a">✔ 3. 辨識可動機構</div><div><b>◐ 4. 掃描完整運動行程</b></div><div style="color:#9ca3af">○ 5. 產生 3D 檢視畫面</div></div>
+  <div style="background:#f6f7f9;border-radius:8px;padding:7px 10px;font-size:13px">掃描可動部件 3/9（4 核心並行）</div>
+  <div style="background:#eff6ff;color:#1e40af;border-radius:8px;padding:7px 10px;font-size:13px;margin-top:10px">大型組立件（超過 1,000 個零件）約需 5–10 分鐘，您可先縮小視窗處理其他工作。</div>
+  <div class="mute" style="margin-top:10px">▸ 檢視技術日誌</div></div></div>
+
+<div class="lbl">3D 檢視</div>
+<div class="screen"><div class="win"><i></i><i></i><i></i></div>
+ <div style="display:flex;height:470px">
+  <div class="cv" style="flex:1">
+   <div style="position:absolute;left:10px;top:10px;right:10px;display:flex;gap:6px;flex-wrap:wrap;z-index:2">
+    <span class="card" style="padding:6px 12px;font-weight:600;font-size:13px">Conveyor_Line_A.step（842 個零件）</span>
+    <span class="btn blue">▶ 測試所有驅動機構</span><span class="btn green">▶ 模擬工件輸送</span><span class="btn ghost">爆炸圖 ━○━</span><span class="btn ghost">● 狀態燈號</span><span class="btn ghost" style="color:#6d28d9">重新辨識機構</span><span class="btn ghost">English</span></div>
+   <div class="card" style="position:absolute;left:50%;top:56px;transform:translateX(-50%);padding:8px 12px;font-size:13px;border-left:4px solid #e53935;z-index:2;width:72%">發現 <b>2</b> 處外部碰撞。點右側清單的紅色項目播放撞擊過程，或直接在 3D 畫面中拖曳亮起零件測試。　✕</div>
+   <div class="m" style="left:12%;top:58%;width:70%;height:9%"></div><div class="m" style="left:18%;top:38%;width:8%;height:20%"></div><div class="m hl" style="left:44%;top:34%;width:14%;height:8%"></div><div class="m hit" style="left:56%;top:30%;width:5%;height:16%"></div><div class="m" style="left:70%;top:40%;width:6%;height:18%"></div>
+   <span class="pin r" style="left:57%;top:28%"></span><span class="pin y" style="left:20%;top:36%"></span><span class="pin g" style="left:72%;top:38%"></span>
+   <div class="card" style="position:absolute;left:10px;bottom:10px;padding:6px 10px;font-size:12px;color:#4b5563">懸停查看零件 · <b style="color:#c2410c">直接拖曳亮起零件可測試移動</b> · 左鍵拖曳空白處旋轉 · 右鍵平移 · 滾輪縮放</div></div>
+  <div style="width:320px;background:#fff;border-left:1px solid #e3e6eb;padding:12px;font-size:13px;overflow:hidden">
+   <b style="font-size:15px">可動機構（119）</b>
+   <div style="display:flex;gap:5px;flex-wrap:wrap;margin:8px 0"><span class="tag" style="border:1px solid #e5e7eb"><span class="dot r"></span> 外部碰撞 2</span><span class="tag" style="border:1px solid #e5e7eb"><span class="dot o"></span> 接觸工件 1</span><span class="tag" style="border:1px solid #e5e7eb"><span class="dot y"></span> 機構止擋 6</span><span class="tag" style="border:1px solid #e5e7eb"><span class="dot g"></span> 無碰撞 110</span></div>
+   <div class="mute">需注意的項目（9）</div>
+   <div style="padding:8px 4px;display:flex;gap:8px"><span class="dot r" style="margin-top:4px"></span><div><b>Lift_Cylinder</b> <span class="mute">（+3 個零件）</span><div class="mute">氣壓缸 · ±400 mm</div><div style="color:#b91c1c;font-size:12px">碰撞對象：Side_Frame_B</div><div style="color:#2563eb;font-size:12px">⚡ 由 Lift_Cylinder 帶動</div></div></div>
+   <div style="padding:8px 4px;display:flex;gap:8px"><span class="dot r" style="margin-top:4px"></span><div><b>Door_Left</b> <span class="tag" style="background:#fef3c7;color:#92400e;font-size:10.5px">幾何推測</span><div class="mute">旋轉副 · 360°</div><div style="color:#b91c1c;font-size:12px">碰撞對象：Guard_Panel</div><div style="color:#9a3412;font-size:12px">✋ 無驅動（手動）</div></div></div>
+   <div style="padding:8px 4px;display:flex;gap:8px"><span class="dot o" style="margin-top:4px"></span><div><b>Push_Rod</b><div class="mute">氣壓缸 · ±100 mm</div><div style="color:#b91c1c;font-size:12px">碰撞對象：Drum_200L</div></div></div>
+   <div style="border:1px dashed #cbd5e1;border-radius:8px;padding:6px;text-align:center;color:#15803d;margin-top:6px">展開 110 個無碰撞機構</div>
+   <div style="border-top:1px solid #e3e7ee;margin-top:10px;padding-top:8px;font-weight:600">▸ 動力學與負載估算</div>
+   <div style="border-top:1px solid #e3e7ee;margin-top:8px;padding-top:8px;font-weight:600">▸ 手動修正機構（辨識有誤時）</div></div></div></div>
+</section>
+
+<!-- ======================================================= B -->
+<section class="opt" id="B">
+<div class="intro"><h2>方案 B｜儀表板</h2>
+一打開就先看到「結論」：上方是四個大數字（外部碰撞、接觸工件、機構止擋、無碰撞），點一個數字就只看那一類。左側是問題清單，中間 3D，右側是選取項目的詳細資料與播放控制，不用再開彈出視窗。工具列改成深色，與 3D 畫面區隔清楚。
+<div class="pros"><div><b>優點</b>結果最一目了然，適合主管或客戶快速看結論；選取後所有資訊都在同一畫面。</div><div><b>缺點</b>三欄在小螢幕（筆電 13 吋以下）比較擠；需要較大的改寫。</div></div></div>
+
+<div class="lbl">首頁</div>
+<div class="screen"><div class="win"><i></i><i></i><i></i></div>
+ <div class="dark" style="display:flex;justify-content:space-between;padding:10px 20px"><b><span style="color:#60a5fa">◆</span> KineSim</b><span class="mute">中文 / English</span></div>
+ <div style="display:grid;grid-template-columns:1.1fr 1fr;gap:16px;padding:20px">
+  <div class="card" style="padding:22px"><div style="font-size:22px;font-weight:700">組立件運動與碰撞檢查</div><div style="color:#4b5563;margin:6px 0 14px">拖入 STEP 組立檔，自動找出可動機構並檢查碰撞。</div>
+   <div style="border:2px dashed #93c5fd;background:#eff6ff;border-radius:12px;padding:40px;text-align:center;color:#1d4ed8"><div style="font-size:32px">⇪</div>拖曳 .step / .stp 至此<br><span class="btn blue" style="margin-top:10px">選擇檔案</span></div>
+   <div class="mute" style="margin-top:10px">✓ 完全本機運算，檔案不上傳　✓ 支援 AP203 / AP214　▸ 進階設定</div></div>
+  <div class="card" style="padding:18px"><b>最近檢查</b>
+   <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px">
+    <div style="border:1px solid #fecaca;border-radius:10px;padding:10px"><div style="font-weight:600;font-size:13px">Conveyor_Line_A</div><div style="font-size:26px;font-weight:700;color:#dc2626">2</div><div class="mute">處外部碰撞</div></div>
+    <div style="border:1px solid #bbf7d0;border-radius:10px;padding:10px"><div style="font-weight:600;font-size:13px">Gripper_Station</div><div style="font-size:26px;font-weight:700;color:#16a34a">0</div><div class="mute">無碰撞・3 項待確認</div></div>
+    <div style="border:1px solid #bfdbfe;border-radius:10px;padding:10px"><div style="font-weight:600;font-size:13px">3D_Printer_Frame</div><div style="height:6px;background:#e5e7eb;border-radius:3px;margin:12px 0 6px"><div style="width:62%;height:100%;background:#2563eb;border-radius:3px"></div></div><div class="mute">檢查中 62%</div></div>
+   </div></div></div></div>
+
+<div class="lbl">分析進度頁</div>
+<div class="screen"><div class="win"><i></i><i></i><i></i></div>
+ <div style="padding:24px;display:flex;justify-content:center"><div class="card" style="width:640px;padding:22px">
+  <div style="display:flex;justify-content:space-between"><div><div style="font-size:19px;font-weight:700">Conveyor_Line_A.step</div><div class="mute">← 返回首頁（背景繼續運算）</div></div><div style="text-align:right"><div style="font-size:28px;font-weight:700;color:#2563eb">62%</div><div class="mute">約剩 45 秒</div></div></div>
+  <div style="display:flex;gap:6px;margin:16px 0">
+   <div style="flex:1;text-align:center;font-size:12px"><div style="height:6px;background:#16a34a;border-radius:3px;margin-bottom:6px"></div>讀取模型</div><div style="flex:1;text-align:center;font-size:12px"><div style="height:6px;background:#16a34a;border-radius:3px;margin-bottom:6px"></div>偵測接觸</div><div style="flex:1;text-align:center;font-size:12px"><div style="height:6px;background:#16a34a;border-radius:3px;margin-bottom:6px"></div>辨識機構</div><div style="flex:1;text-align:center;font-size:12px;font-weight:700"><div style="height:6px;background:linear-gradient(90deg,#2563eb 40%,#e5e7eb 40%);border-radius:3px;margin-bottom:6px"></div>掃描行程</div><div style="flex:1;text-align:center;font-size:12px;color:#9ca3af"><div style="height:6px;background:#e5e7eb;border-radius:3px;margin-bottom:6px"></div>產生 3D</div></div>
+  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;font-size:12.5px;text-align:center"><div style="background:#f6f7f9;border-radius:8px;padding:8px"><b style="font-size:18px">842</b><br>零件</div><div style="background:#f6f7f9;border-radius:8px;padding:8px"><b style="font-size:18px">3 / 9</b><br>已掃描機構</div><div style="background:#f6f7f9;border-radius:8px;padding:8px"><b style="font-size:18px">4</b><br>CPU 核心</div></div>
+  <div class="mute" style="margin-top:12px">▸ 檢視技術日誌</div></div></div></div>
+
+<div class="lbl">3D 檢視</div>
+<div class="screen"><div class="win"><i></i><i></i><i></i></div>
+ <div class="dark" style="display:flex;gap:8px;align-items:center;padding:8px 12px;font-size:13px"><b>← 首頁</b><span style="margin-right:auto">Conveyor_Line_A.step · 842 個零件</span><span class="btn blue">▶ 測試所有驅動機構</span><span class="btn green">▶ 模擬工件輸送</span><span class="btn" style="background:#374151;color:#e5e7eb">爆炸圖</span><span class="btn" style="background:#374151;color:#e5e7eb">重新辨識</span><span class="mute">EN</span></div>
+ <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;padding:8px 12px;background:#fff;border-bottom:1px solid #e5e7eb">
+  <div style="border-radius:8px;background:#fef2f2;padding:6px 10px;outline:2px solid #ef4444"><span class="dot r"></span> <b style="font-size:20px">2</b> 外部碰撞<div class="mute">必須修改設計</div></div>
+  <div style="border-radius:8px;background:#fff7ed;padding:6px 10px"><span class="dot o"></span> <b style="font-size:20px">1</b> 接觸工件<div class="mute">確認是否為夾持</div></div>
+  <div style="border-radius:8px;background:#fefce8;padding:6px 10px"><span class="dot y"></span> <b style="font-size:20px">6</b> 機構止擋<div class="mute">確認停止位置</div></div>
+  <div style="border-radius:8px;background:#f0fdf4;padding:6px 10px"><span class="dot g"></span> <b style="font-size:20px">110</b> 無碰撞<div class="mute">行程內安全</div></div></div>
+ <div style="display:flex;height:400px">
+  <div style="width:230px;background:#fff;border-right:1px solid #e5e7eb;padding:10px;font-size:13px">
+   <div class="mute" style="margin-bottom:6px">外部碰撞（2）</div>
+   <div style="background:#eff6ff;border-radius:8px;padding:8px;margin-bottom:6px"><b>Lift_Cylinder</b><div class="mute">撞 Side_Frame_B</div></div>
+   <div style="border-radius:8px;padding:8px"><b>Door_Left</b><div class="mute">撞 Guard_Panel</div></div></div>
+  <div class="cv" style="flex:1"><div class="m" style="left:8%;top:62%;width:80%;height:9%"></div><div class="m" style="left:16%;top:42%;width:9%;height:20%"></div><div class="m hl" style="left:42%;top:36%;width:16%;height:9%"></div><div class="m hit" style="left:57%;top:30%;width:6%;height:18%"></div><div class="m" style="left:72%;top:44%;width:7%;height:18%"></div>
+   <div style="position:absolute;left:12px;right:12px;bottom:12px;display:flex;gap:8px;align-items:center" class="card"><span class="btn blue" style="margin:6px">❚❚</span><div style="flex:1;height:4px;background:#e5e7eb;border-radius:2px;position:relative"><div style="width:73%;height:100%;background:#2563eb"></div><div style="position:absolute;left:73%;top:-6px;width:3px;height:16px;background:#dc2626"></div></div><span style="font-size:12px;margin-right:8px">292.5 / 400 mm</span></div></div>
+  <div style="width:250px;background:#fff;border-left:1px solid #e5e7eb;padding:12px;font-size:13px;line-height:1.55">
+   <span class="tag tr">外部碰撞</span><div style="font-weight:700;font-size:15px;margin-top:4px">Lift_Cylinder</div>
+   <div class="mute">運動型式</div>氣壓缸（直線行程）<div class="mute">驅動來源</div>⚡ 本身就是驅動軸<div class="mute">總設計行程</div>±400 mm<div class="mute">安全無碰撞行程</div><b style="color:#dc2626">0 – 292.5 mm</b><div class="mute">碰撞對象</div>Side_Frame_B
+   <div style="margin-top:10px;display:flex;gap:6px;flex-wrap:wrap"><span class="btn ghost" style="padding:4px 8px">透視外殼</span><span class="btn ghost" style="padding:4px 8px">回到原位</span><span class="btn ghost" style="padding:4px 8px">忽略此接觸</span></div></div></div></div>
+</section>
+
+<!-- ======================================================= C -->
+<section class="opt" id="C">
+<div class="intro"><h2>方案 C｜報告優先</h2>
+分析完成後先顯示一份「檢查報告」：一句話結論、每個問題一張卡片（附 3D 小縮圖、碰撞位置與建議動作），像一份可以直接列印或轉寄的報告。要看 3D 時再按「在 3D 中檢視」進入全螢幕 3D。
+<div class="pros"><div><b>優點</b>最容易理解，不熟 CAD 的人也看得懂；方便列印、存檔、跟同事討論。</div><div><b>缺點</b>多了一層頁面，熟練使用者要多按一下才進 3D；縮圖需額外產生。</div></div></div>
+
+<div class="lbl">首頁</div>
+<div class="screen"><div class="win"><i></i><i></i><i></i></div>
+ <div style="text-align:center;padding:34px 20px 26px;background:#fff"><div style="font-weight:700;color:#2563eb">◆ KineSim</div>
+  <div style="font-size:26px;font-weight:700;margin-top:10px">這台機器動起來會不會撞到？</div><div style="color:#4b5563;margin:6px 0 18px">拖入 STEP 組立檔，3 個步驟得到答案：讀取模型 → 找出可動機構 → 檢查整個行程。</div>
+  <div style="max-width:520px;margin:0 auto;border:2px dashed #b9c0cc;border-radius:14px;padding:30px;color:#4b5563">⇪　將 .step / .stp 拖曳至此　<span class="btn blue">選擇檔案</span></div>
+  <div class="mute" style="margin-top:10px">完全本機運算・檔案不上傳　|　▸ 進階設定</div></div>
+ <div style="max-width:700px;margin:16px auto 20px;padding:0 16px;font-size:14px">
+  <b>最近的報告</b>
+  <div class="card" style="display:flex;align-items:center;gap:12px;padding:10px 14px;margin-top:8px"><div style="width:54px;height:38px;background:#dfe4eb;border-radius:6px"></div><div style="flex:1"><b>Conveyor_Line_A.step</b><div class="mute">今天 14:20</div></div><span class="tag tr">2 處需修改</span></div>
+  <div class="card" style="display:flex;align-items:center;gap:12px;padding:10px 14px;margin-top:8px"><div style="width:54px;height:38px;background:#dfe4eb;border-radius:6px"></div><div style="flex:1"><b>Gripper_Station.stp</b><div class="mute">昨天 09:05</div></div><span class="tag tg">通過</span></div></div></div>
+
+<div class="lbl">分析進度頁</div>
+<div class="screen"><div class="win"><i></i><i></i><i></i></div>
+ <div style="padding:30px;text-align:center"><div style="font-size:19px;font-weight:700">正在檢查 Conveyor_Line_A.step</div><div class="mute" style="margin:4px 0 18px">您可以先離開，完成後會在首頁看到報告</div>
+  <div style="display:inline-flex;gap:0;align-items:center;font-size:13px">
+   <span style="background:#16a34a;color:#fff;border-radius:999px;padding:6px 12px">✔ 讀取模型</span><span style="width:24px;height:2px;background:#16a34a"></span>
+   <span style="background:#16a34a;color:#fff;border-radius:999px;padding:6px 12px">✔ 找出可動機構</span><span style="width:24px;height:2px;background:#cbd5e1"></span>
+   <span style="background:#2563eb;color:#fff;border-radius:999px;padding:6px 12px">◐ 檢查整個行程 3/9</span><span style="width:24px;height:2px;background:#cbd5e1"></span>
+   <span style="background:#e5e7eb;color:#6b7280;border-radius:999px;padding:6px 12px">報告</span></div>
+  <div class="mute" style="margin-top:16px">已耗時 02:14 · 約剩 45 秒　|　▸ 技術日誌</div></div></div>
+
+<div class="lbl">結果報告（新頁面）→ 再進入 3D</div>
+<div class="screen"><div class="win"><i></i><i></i><i></i></div>
+ <div style="max-width:860px;margin:0 auto;padding:20px 16px">
+  <div style="display:flex;align-items:center;gap:10px"><span class="mute">← 首頁</span><b style="flex:1;font-size:18px">Conveyor_Line_A.step 檢查報告</b><span class="btn ghost">列印 / 存 PDF</span><span class="btn blue">在 3D 中檢視整台機器</span></div>
+  <div class="card" style="padding:14px 18px;margin-top:12px;border-left:6px solid #e53935;font-size:15px"><b>結論：需要修改設計。</b> 119 個可動機構中，<b style="color:#dc2626">2 個會撞到外部零件</b>，7 個需要確認（接觸工件 1、機構止擋 6），其餘 110 個在整個行程內都沒有碰撞。</div>
+  <div style="font-weight:700;margin:16px 0 8px">必須修改（2）</div>
+  <div class="card" style="display:flex;gap:14px;padding:12px;margin-bottom:10px"><div class="cv" style="width:180px;height:110px;border-radius:8px;flex:none"><div class="m" style="left:10%;top:60%;width:80%;height:12%"></div><div class="m hl" style="left:30%;top:32%;width:30%;height:14%"></div><div class="m hit" style="left:58%;top:22%;width:10%;height:30%"></div></div>
+   <div style="flex:1;font-size:13.5px;line-height:1.6"><b style="font-size:15px">① Lift_Cylinder 會撞到 Side_Frame_B</b><br>氣壓缸設計行程 400 mm，但推到 <b>292.5 mm</b> 就撞到。<br><span class="mute">建議：縮短行程到 290 mm 以內，或移開 Side_Frame_B。</span><br><span class="btn blue" style="padding:4px 10px;margin-top:6px">▶ 在 3D 中播放</span> <span class="btn ghost" style="padding:4px 10px">這不是問題</span></div></div>
+  <div class="card" style="display:flex;gap:14px;padding:12px"><div class="cv" style="width:180px;height:110px;border-radius:8px;flex:none"><div class="m" style="left:15%;top:20%;width:12%;height:60%"></div><div class="m hit" style="left:30%;top:25%;width:40%;height:10%"></div></div>
+   <div style="flex:1;font-size:13.5px;line-height:1.6"><b style="font-size:15px">② Door_Left 打開時撞到 Guard_Panel</b> <span class="tag" style="background:#fef3c7;color:#92400e">幾何推測</span><br>手動門片，只能打開 <b>16°</b>。<br><span class="mute">建議：確認門片是否真的要能打開；若是，修改 Guard_Panel 位置。</span></div></div>
+  <div style="font-weight:700;margin:16px 0 8px">需要確認（7） ▸　　　無碰撞（110） ▸</div></div></div>
+<div class="note">「建議」一行是依碰撞種類自動產生的固定句型（例如縮短行程、移開零件），不使用任何外部 AI 服務。</div>
+</section>
+</main>
+<script>
+document.querySelectorAll('.tab').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x===b));
+ document.querySelectorAll('.opt').forEach(o=>o.classList.toggle('on',o.id===b.dataset.o));scrollTo(0,0)});
+</script>
+</body></html>

@@ -72,20 +72,29 @@ python desktop.py                # desktop window
 ### Desktop app
 The interface is in English by default. The **中文 / English** button in the top-right corner switches the language, and the app remembers your choice.
 
-Drop a `.step` / `.stp` file onto the window, or click to choose one. The analysis runs automatically with a progress bar, then the 3D preview opens.
+Drop a `.step` / `.stp` assembly onto the home page, or click **Browse File**. The check runs automatically: a five-step progress page shows where it is, then the 3D view opens. Each finished check appears on the home page as a tile with its answer in one number (external collisions, or a green check).
 
-| Marker | Meaning |
-|---|---|
-| Red | Interference: the part hits another part while moving |
-| Orange | Touches the workpiece |
-| Yellow | Mechanical limit (a stop or the end of travel) |
-| Green | Free over the whole range |
+Every moving mechanism gets one of four statuses:
 
-- Click a marker to play that part's motion.
-- *← Home* (bottom left) returns to the upload page and the list of analyses.
+| Colour | Status | Meaning |
+|---|---|---|
+| Red | External Collision | Hits a fixed frame or another mechanism. Design fix required. |
+| Orange | Workpiece Contact | Touches the conveyed or gripped product (normal for grippers and pushers; check the rest). |
+| Yellow | Internal Stop | Stops against its own stopper or cylinder end. Verify the stop position. |
+| Green | Clear | Moves across the full checked range without hitting anything. |
+
+The 3D view has three columns:
+- **Top:** four status tiles with counts. Click a tile to show only that status; click it again to show everything.
+- **Left:** the mechanism list, with the items requiring attention first and the clear ones folded away.
+- **Middle:** the 3D model, with an X / Y / Z axis widget in the top-right corner.
+- **Right:** the details of the selected mechanism (motion type, drive, total travel, collision-free travel, what it collides with).
+
+Both side columns fold away, and **⛶ 3D Only** folds both.
+
+- **Select, then drag:** click a part (or a list item) to select it; only the selected part can be dragged along its motion. Dragging anywhere else turns the view, so an accidental drag never moves a part.
+- **Status markers:** by default only the items requiring attention get a dot in 3D. The marker button switches between *issues / all / off*.
+- **▶ Cycle All Drives** moves every powered mechanism back and forth. **▶ Simulate Flow** sends a virtual workpiece along the conveyor; it only appears when the model has conveyor rollers.
 - If you analyse a new revision of the same file, unchanged parts and mechanisms reuse the earlier results. Parts are matched by a fingerprint of their shape and position.
-
-> Note: the 3D preview and the analysis messages are still mostly in Chinese. Translating them is on the to-do list.
 
 ### Command line
 ```bash

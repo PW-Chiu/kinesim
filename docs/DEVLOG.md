@@ -6,6 +6,28 @@ Newest first. Version numbers are the GitHub releases (from v1.0.0); the interna
 
 ---
 
+## v1.2.0 (internal v36.9) — 2026-12-04: clearer pages (dashboard layout)
+
+The layout was discussed with Gemini, three directions were mocked up (`docs/design/ui-options.html`), and the dashboard option (B) was chosen.
+
+- **Four statuses, renamed and explained:** External Collision (red), Workpiece Contact (orange), Internal Stop (yellow), Clear (green). Each comes with a one-line definition and what to do about it.
+- **3D view:**
+  - dark toolbar;
+  - four status tiles with counts, which act as filters;
+  - mechanism list on the left, with problems first and clear items folded away;
+  - details of the selected mechanism on the right, so the pop-up window is now optional;
+  - both columns fold away, and **3D Only** shows just the model;
+  - the X / Y / Z axis widget stays in the top-right corner;
+  - a one-line banner says what to look at first.
+- **No accidental moves:** a part must be selected (click) before it can be dragged; dragging anything else turns the view.
+- **Markers:** the hand icon is gone, and only the items requiring attention get a dot by default (issues / all / off). Manual mechanisms are labelled "Manual / Free" in the list and details instead.
+- **Simulate Flow** only appears when the model has conveyor rollers (for example, it is hidden for a 3D printer).
+- **Home page:** two columns. Each finished check is a tile with one big number (external collisions, or a green check), and running checks show their progress.
+- **Progress page:** five step segments with a bar for the current step, a large percentage, the elapsed time and the estimated time left.
+- **Translation:** the 3D view, the analysis notes and the technical log are now translated into English as well (CAD part names stay as they are).
+
+---
+
 ## v1.1.0 (internal v36.8) — 2026-12-04: bilingual
 
 - **GitHub docs** (README, development log, benchmark notes) are now in English and Chinese. English is the default, and a switch link sits at the top of each file.
