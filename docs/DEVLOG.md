@@ -1,68 +1,100 @@
-# 開發紀錄
+# Development log
 
-新的在上面。版本號：GitHub 上的發行版（v1.0.0 起）；括號內是內部開發版號。
+**English** | [繁體中文](DEVLOG.zh-TW.md)
 
----
-
-## v1.0.0（內部 v36.7）— 2026-12-02 第一個公開版本
-
-第一次放上 GitHub，內容是到目前為止的完整功能。
-
-### 這一版的重點
-**速度**
-- 固定比例機構改用指數積（product of exponentials）封閉解，不再逐步積分；以迴路殘差與速度比對驗證，不符合就退回數值積分。
-- 關節速率列向量化計算。
-- 干涉查詢合併：同姿態的零件併成一次查詢；平移只移動邊界框；移動件對移動件在大的那一組自己的座標系裡查（快取空間索引）。
-- 正負兩個方向用兩個執行緒同時掃（GPU 加鎖，GPU 裝置快取最多 6 個）。
-- contacts.pkl 改存 float32/int32。
-- 900 個本體的大型機構：快取靜止零空間、只保留會動的本體與其邊界（焊接關節 `W`）、軌跡只存會動的本體、依最大機構估計每個工作程序的記憶體。
-- 實測：3D 印表機組立 1481 s → 約 300–380 s；產線組立 501 s → 462 s。
-
-**正確性**
-- 運動預測重寫為「只有馬達／氣缸帶動的部件會動」（`actuation.py`）。
-- 具名線軌（MGN12 等）：靜止時就嵌在軌道裡的滑塊零件（密封片、端蓋），除了軌道兩端的端面外，軌道其他面都當導引面（包含頂面固定孔的孔壁）。
-  先前會在 −80.6 mm 被誤判為撞到軌道，現在正確跑到 −122.5 mm。
-
-**驗證**
-- 基準測試 156/156 通過，干涉極限誤差 ≤ 0.072。
+Newest first. Version numbers are the GitHub releases (from v1.0.0); the internal development version is given in brackets.
 
 ---
 
-## 更早的開發歷程（原型階段摘要）
+## v1.1.0 (internal v36.8) — 2026-12-04: bilingual
 
-### 原型 1：STL 輸入、自動關節判斷
-- 每個零件各存一個 STL（保持組立座標），`kinesim.py` 找出接觸、用螺旋理論算自由度、逐步掃描找干涉與「滑出導軌」。
-- 限制：閉迴路只偵測不求解、不處理齒輪凸輪、一次只掃一個關節。
+- **GitHub docs** (README, development log, benchmark notes) are now in English and Chinese. English is the default, and a switch link sits at the top of each file.
+- **App pages:** the home page and the progress page have a **中文 / English** button.
+  - English is the default; the choice is stored in the browser and shared by both pages.
+  - Stage names and failure messages are translated as well.
+  - The detailed analysis log and the 3D preview are still in Chinese; translating them is the next step.
+- **Desktop window:** the title is now simply "KineSim".
 
-### 原型 2：AI 推測層
-解不出來的結構 → 證據包（`evidence.py`）→ 推測（內建策略或 LLM 提示範本 `ai_layer.PROMPT`）→ 求解器驗證，通過才採用。
-- 多姿態推論（CAD 內同機構畫兩個姿態）：`keyframes.py`
-- 同設計重用：`reuse.py`
-- 名稱＋迴轉體幾何推測滾筒（針對單一模型的實驗腳本，未收入倉庫）
+---
 
-### STEP 直讀與設計意圖規則
-自寫 STEP 解析與 B-Rep 網格化，不需任何 CAD 函式庫。設計意圖規則：
+## v1.0.0 (internal v36.7) — 2026-12-02: first public release
 
-- R1 螺絲／螺帽／擋圈鎖死接觸件
-- R2 零自由度接觸＝剛接
-- R3 軸承內外圈配合＝壓入，軸承本身提供旋轉
-- R4 氣壓缸缸筒↔活塞桿＝行程
-- R5 無運動語意的旋轉候選保留並標「待確認」
-- R6 閉迴路內的圓柱副＝致動器／導桿，末端的才是壓入
-- R7 與行程同軸的旋轉＝桿端螺紋
-- R8 機器零件平放接觸＝螺絲鎖固（省略未畫）
-- R9 迴轉對稱＋小尺寸的空轉件＝墊片，固定
-- R10 軸承對之間的其他接觸＝偶然接觸
-- R11 同軸同徑孔＝推定銷軸（CAD 省略的銷；多組孔＝螺栓孔＝固定）
-- R12 同軸連接件（迴轉對稱、連到 ≥2 個零件）
-- R13 重複旋轉副去重
+This is the first release on GitHub, with everything built so far.
 
-工件（桶等）不參與機構，被夾持時當負載。
+### Highlights
+**Speed**
+- **Closed-form motion:** fixed-ratio mechanisms are solved in closed form (product of exponentials) instead of step-by-step integration. Each solution is checked by its loop residual and a twist comparison; if the check fails, KineSim falls back to numerical integration.
+- **Vectorised joint-rate rows.**
+- **Merged interference queries:**
+  - bodies in the same pose share one query;
+  - a translation only shifts the bounding boxes;
+  - moving-vs-moving checks run in the frame of the larger set, with a cached spatial index.
+- **Both directions in parallel:** the + and − directions are swept in two threads. The GPU is locked between them, and up to 6 GPU devices are cached.
+- **Smaller contacts.pkl:** stored as float32/int32.
+- **Large mechanisms (900 bodies):**
+  - the rest null space is cached;
+  - only the moving bodies and their boundary are kept (welded with a `W` joint);
+  - motion tracks store moving bodies only;
+  - per-worker memory is estimated from the largest mechanism.
+- **Measured:** a 3D-printer assembly went from 1481 s to about 300–380 s, and a production-line assembly from 501 s to 462 s.
 
-### 桌面版與加速
-- Windows 桌面視窗（WebView2），可攜版 Python＋小啟動器，CuPy 可正常使用。
-- 多核心平行（依 CPU 與記憶體自動決定程序數）、GPU 精確碰撞（啟動時自我檢查，與 CPU 不一致就退回 CPU）。
-- 零件指紋：檔案改版時沿用沒變的接觸、掃描與工作循環結果。
+**Correctness**
+- **Motion prediction rewritten:** only parts driven by a motor or cylinder move (`actuation.py`).
+- **Named linear rails (MGN12 etc.):** some carriage parts sit inside the rail at rest, such as seals and end caps. For these parts, every rail face counts as guide surface except the two end faces, including the walls of the mounting holes in the rail top. One axis used to stop falsely at −80.6 mm against the rail; it now correctly reaches −122.5 mm.
 
-### 求解器基準測試
-自動出題、自動批改（四連桿、曲柄滑塊、鉸鏈擋塊、滑軌擋塊、氣缸推桿），歷次修正見 [bench/README.md](../bench/README.md)。
+**Verification**
+- Benchmark: 156/156 pass, and interference-limit error is at most 0.072.
+
+---
+
+## Earlier history (prototype stage, summary)
+
+### Prototype 1: STL input, automatic joint detection
+- **Input:** one STL per part, kept in assembly coordinates.
+- **What `kinesim.py` does:**
+  - finds the contacts;
+  - computes degrees of freedom with screw theory;
+  - sweeps step by step to find interference and "sliding off the guide".
+- **Limits:**
+  - closed loops were detected but not solved;
+  - gears and cams were not handled;
+  - only one joint was swept at a time.
+
+### Prototype 2: AI hypothesis layer
+When the rules cannot resolve a structure:
+1. `evidence.py` builds an evidence packet.
+2. A hypothesis comes from a built-in strategy or an LLM prompt template (`ai_layer.PROMPT`).
+3. The solver verifies the hypothesis, and it is adopted only if it passes.
+
+Built-in strategies:
+- Multi-pose inference, for a mechanism drawn twice in two poses in the CAD model: `keyframes.py`
+- Design reuse: `reuse.py`
+- Rollers inferred from names and rotationally symmetric geometry (an experiment script for one specific model; not included in the repository)
+
+### Direct STEP reading and design-intent rules
+KineSim has its own STEP parser and B-Rep tessellator, with no CAD library. Design-intent rules:
+
+- R1 Screws / nuts / retaining rings lock the parts they touch
+- R2 A contact with zero degrees of freedom = rigid joint
+- R3 Bearing inner/outer ring fits = press fit; the bearing itself provides the rotation
+- R4 Cylinder barrel ↔ piston rod = stroke
+- R5 A rotation candidate without motion semantics is kept and marked "to be confirmed"
+- R6 A cylindrical joint inside a closed loop = actuator / guide rod; only one at the end of a chain is a press fit
+- R7 A rotation coaxial with a stroke = rod-end thread
+- R8 Machine parts lying flat against each other = bolted (bolts not drawn)
+- R9 A rotationally symmetric, small idle part = washer, fixed
+- R10 Other contacts between a pair of bearings = incidental contact
+- R11 Coaxial holes of the same size = assumed pin, left out of the CAD model; several such holes = bolt holes = fixed
+- R12 Coaxial connector: rotationally symmetric and connected to two or more parts
+- R13 Duplicate revolute joints are removed
+
+Workpieces (drums etc.) are not part of the mechanism; when clamped, they act as a load.
+
+### Desktop app and acceleration
+- **Windows desktop window (WebView2):** a portable Python with a small launcher, so CuPy works normally.
+- **Multi-core:** the number of processes is chosen automatically from the CPU and memory.
+- **GPU exact collision:** the GPU checks itself at start-up and falls back to the CPU if its results disagree.
+- **Part fingerprints:** when a file is revised, unchanged contacts, sweeps and work cycles are reused.
+
+### Solver benchmark
+The benchmark generates and grades its own cases: four-bar, slider-crank, hinge with stop, slide with stop, and cylinder lever. The fixes found along the way are listed in [bench/README.md](../bench/README.md).

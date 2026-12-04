@@ -36,7 +36,7 @@ def main():
     port = _free_port()
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), app.H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    webview.create_window("KineSim 運動評估", f"http://127.0.0.1:{port}/", width=1440, height=900,
+    webview.create_window("KineSim", f"http://127.0.0.1:{port}/", width=1440, height=900,
                           min_size=(900, 600), text_select=True)
     webview.start()
     srv.shutdown()

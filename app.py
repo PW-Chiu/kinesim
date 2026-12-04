@@ -22,37 +22,74 @@ _base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else HE
 JOBS = os.environ.get("KINESIM_JOBS") or os.path.join(_base, "jobs")
 os.makedirs(JOBS, exist_ok=True)
 
-PAGE = """<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>KineSim 運動評估</title>
-<style>body{font-family:-apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;background:#f4f5f7;margin:0;color:#1d2330}
+# Shared language switch for the home and progress pages: English by default, the choice is kept in the
+# browser (localStorage "kinesim_lang").  Stage names stay Chinese inside status.json (they are keys); the
+# pages translate them for display.
+I18N = r"""
+const LANG_KEY='kinesim_lang';
+let LANG=(()=>{try{return localStorage.getItem(LANG_KEY)||'en'}catch(e){return 'en'}})();
+const STAGE_EN={"讀取 STEP、網格化":"Reading STEP & meshing","接觸偵測":"Detecting contacts","辨識機構":"Recognizing mechanisms",
+ "掃描所有可動部件":"Sweeping all moving parts","產生預覽":"Building preview","完成":"Done","排隊中":"Queued"};
+function stageText(s){s=String(s||'');if(LANG!=='en')return s;if(STAGE_EN[s])return STAGE_EN[s];
+ if(s.startsWith('失敗'))return 'Failed'+s.slice(2).replace(/^：/,': ').replace('上次程式關閉時中斷，請重新拖入檔案','interrupted when the app last closed; please drop the file in again');return s}
+function t(k){return (T[LANG]&&T[LANG][k])||T.zh[k]||k}
+function applyLang(){document.documentElement.lang=LANG==='en'?'en':'zh-Hant';
+ document.querySelectorAll('[data-t]').forEach(e=>e.textContent=t(e.dataset.t));
+ document.querySelectorAll('[data-th]').forEach(e=>e.innerHTML=t(e.dataset.th));
+ document.title=t('title');const b=document.getElementById('lang');if(b)b.textContent=LANG==='en'?'中文':'English';
+ if(typeof onLang==='function')onLang()}
+function toggleLang(){LANG=LANG==='en'?'zh':'en';try{localStorage.setItem(LANG_KEY,LANG)}catch(e){}applyLang()}
+"""
+
+LANG_BTN = ('<button id="lang" onclick="toggleLang()" title="Language / 語言" style="position:fixed;top:12px;right:12px;'
+            'border:1px solid #d0d5dd;background:#fff;border-radius:8px;padding:5px 12px;cursor:pointer;font-size:13px;'
+            'color:#1d2330;box-shadow:0 1px 4px rgba(0,0,0,.08)">中文</button>')
+
+PAGE = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>KineSim</title>
+<style>body{font-family:-apple-system,"Segoe UI","PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;background:#f4f5f7;margin:0;color:#1d2330}
 .wrap{max-width:760px;margin:40px auto;padding:0 16px}.card{background:#fff;border-radius:14px;box-shadow:0 2px 10px rgba(0,0,0,.07);padding:22px;margin-bottom:16px}
 #drop{border:2px dashed #b9c0cc;border-radius:12px;padding:38px;text-align:center;color:#6b7280;cursor:pointer}
 #drop.on{border-color:#3b82f6;color:#3b82f6}a{color:#2563eb;text-decoration:none}.job{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #eef0f3;font-size:14px}
-.mute{color:#6b7280;font-size:13px}</style></head><body><div class="wrap">
-<div class="card"><h2 style="margin-top:0">運動評估</h2><p class="mute">上傳 STEP 檔，系統會自動辨識所有可動部件、掃描整個運動範圍並檢查干涉，完成後在 3D 預覽中以紅點標出問題位置。</p>
-<div id="drop">把 .step / .stp 檔拖到這裡，或點一下選擇檔案<input id="f" type="file" accept=".step,.stp,.STEP,.STP" hidden></div>
-<div class="mute" style="margin-top:12px;display:flex;gap:14px;flex-wrap:wrap;align-items:center">動力學參數：
-<label>工件質量 <input id="mass" type="number" value="230" min="1" step="1" style="width:70px"> kg</label>
-<label>摩擦係數 <input id="mu" type="number" value="0.25" min="0" max="1.5" step="0.01" style="width:60px"></label>
-<span>（200 L 滿桶約 230 kg；HDPE 塑膠桶對鋼約 0.2–0.3）</span></div>
-<p id="msg" class="mute"></p></div><div class="card"><h3 style="margin-top:0">分析紀錄</h3><div id="jobs" class="mute">（尚無）</div></div></div>
-<script>
+.mute{color:#6b7280;font-size:13px}</style></head><body>""" + LANG_BTN + """<div class="wrap">
+<div class="card"><h2 style="margin-top:0" data-t="h">Motion assessment</h2><p class="mute" data-t="intro"></p>
+<div id="drop"><span data-t="drop"></span><input id="f" type="file" accept=".step,.stp,.STEP,.STP" hidden></div>
+<div class="mute" style="margin-top:12px;display:flex;gap:14px;flex-wrap:wrap;align-items:center"><span data-t="dyn"></span>
+<label><span data-t="mass"></span> <input id="mass" type="number" value="230" min="1" step="1" style="width:70px"> kg</label>
+<label><span data-t="mu"></span> <input id="mu" type="number" value="0.25" min="0" max="1.5" step="0.01" style="width:60px"></label>
+<span data-t="hint"></span></div>
+<p id="msg" class="mute"></p></div><div class="card"><h3 style="margin-top:0" data-t="jobs">Analyses</h3><div id="jobs" class="mute" data-t="none"></div></div></div>
+<script>""" + I18N + """
+const T={en:{title:'KineSim - Motion assessment',h:'Motion assessment',
+ intro:'Upload a STEP file. KineSim finds every moving part, sweeps its full range of motion and checks for interference, then marks the problems with red dots in a 3D preview. Everything is computed on this computer.',
+ drop:'Drop a .step / .stp file here, or click to choose one',dyn:'Dynamics:',mass:'Workpiece mass',mu:'Friction coefficient',
+ hint:'(a full 200 L drum is about 230 kg; HDPE drum on steel is about 0.2-0.3)',jobs:'Analyses',none:'(none yet)',
+ uploading:'Uploading... ',del:'Delete',sure:'Delete for sure?',cant:'Cannot delete'},
+zh:{title:'KineSim 運動評估',h:'運動評估',
+ intro:'上傳 STEP 檔，系統會自動辨識所有可動部件、掃描整個運動範圍並檢查干涉，完成後在 3D 預覽中以紅點標出問題位置。全部在本機計算。',
+ drop:'把 .step / .stp 檔拖到這裡，或點一下選擇檔案',dyn:'動力學參數：',mass:'工件質量',mu:'摩擦係數',
+ hint:'（200 L 滿桶約 230 kg；HDPE 塑膠桶對鋼約 0.2–0.3）',jobs:'分析紀錄',none:'（尚無）',
+ uploading:'上傳中… ',del:'刪除',sure:'確定刪除？',cant:'無法刪除'}};
 const d=document.getElementById('drop'),f=document.getElementById('f'),msg=document.getElementById('msg');
 d.onclick=()=>f.click();d.ondragover=e=>{e.preventDefault();d.classList.add('on')};d.ondragleave=()=>d.classList.remove('on');
 d.ondrop=e=>{e.preventDefault();d.classList.remove('on');up(e.dataTransfer.files[0])};f.onchange=()=>up(f.files[0]);
-async function up(file){if(!file)return;msg.textContent='上傳中… '+file.name;
+async function up(file){if(!file)return;msg.textContent=t('uploading')+file.name;
  const r=await fetch('/upload',{method:'POST',headers:{'X-Filename':encodeURIComponent(file.name),
    'X-Mass':document.getElementById('mass').value,'X-Mu':document.getElementById('mu').value},body:file});const j=await r.json();location.href='/job/'+j.id+'/';}
-async function list(){const r=await fetch('/jobs');const js=await r.json();if(!js.length)return;
- document.getElementById('jobs').innerHTML=js.map(j=>`<div class="job"><a href="/job/${j.id}/">${j.name}</a><span>${j.stage}　${j.mb||0} MB　<button class="del" data-id="${j.id}" style="border:1px solid #d0d5dd;background:#fff;border-radius:6px;padding:2px 8px;cursor:pointer">刪除</button></span></div>`).join('');
+let JOBS=[];
+function draw(){if(!JOBS.length)return;
+ const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+ document.getElementById('jobs').innerHTML=JOBS.map(j=>`<div class="job"><a href="/job/${j.id}/">${esc(j.name)}</a><span>${esc(stageText(j.stage))}　${j.mb||0} MB　<button class="del" data-id="${j.id}" style="border:1px solid #d0d5dd;background:#fff;border-radius:6px;padding:2px 8px;cursor:pointer">${t('del')}</button></span></div>`).join('');
  document.querySelectorAll('.del').forEach(b=>b.onclick=async()=>{
-  if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent='確定刪除？';b.style.background='#dc2626';b.style.color='#fff';setTimeout(()=>{b.dataset.sure='';b.textContent='刪除';b.style.background='#fff';b.style.color='';},4000);return;}
+  if(b.dataset.sure!=='1'){b.dataset.sure='1';b.textContent=t('sure');b.style.background='#dc2626';b.style.color='#fff';setTimeout(()=>{b.dataset.sure='';b.textContent=t('del');b.style.background='#fff';b.style.color='';},4000);return;}
   const r=await (await fetch('/job/'+b.dataset.id+'/delete',{method:'POST'})).json();
-  if(!r.ok){b.textContent=r.error||'無法刪除';return;} b.closest('.job').remove();});}
-list();</script></body></html>"""
+  if(!r.ok){b.textContent=r.error||t('cant');return;} JOBS=JOBS.filter(x=>x.id!==b.dataset.id);b.closest('.job').remove();});}
+const onLang=draw;
+async function list(){const r=await fetch('/jobs');JOBS=await r.json();draw()}
+applyLang();list();</script></body></html>"""
 
-PROGRESS = """<!DOCTYPE html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>分析中…</title><style>body{font-family:"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;background:#f4f5f7;margin:0;color:#1d2330}
+PROGRESS = """<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Analyzing...</title><style>body{font-family:"Segoe UI","Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif;background:#f4f5f7;margin:0;color:#1d2330}
 .c{max-width:720px;margin:48px auto;background:#fff;border-radius:14px;padding:26px 28px;box-shadow:0 2px 10px rgba(0,0,0,.07)}
 h3{margin:0 0 4px}.sub{color:#6b7280;font-size:14px;margin-bottom:18px}
 .bar{height:14px;background:#e8ebf0;border-radius:7px;overflow:hidden}.fill{height:100%;width:0;background:repeating-linear-gradient(-45deg,#2563eb 0 12px,#3b82f6 12px 24px);background-size:34px 34px;animation:mv 1s linear infinite;transition:width .6s}@keyframes mv{to{background-position:34px 0}}.fill.end{animation:none}@keyframes sp{to{transform:rotate(360deg)}}.spin{display:inline-block;animation:sp 1.6s linear infinite}
@@ -61,28 +98,39 @@ ol{list-style:none;padding:0;margin:0 0 16px}li{padding:7px 0;font-size:15px;dis
 li.done{color:#16a34a}li.cur{color:#1d2330;font-weight:600}.ic{width:20px;text-align:center}
 .det{font-size:13px;color:#4b5563;background:#f6f7f9;border-radius:8px;padding:8px 10px;min-height:18px}
 details{margin-top:14px}summary{cursor:pointer;color:#6b7280;font-size:13px}pre{white-space:pre-wrap;font-size:12px;color:#374151;max-height:40vh;overflow:auto}
-.err{color:#dc2626;font-weight:600}a{color:#2563eb}</style></head><body><div class="c">
-<h3 id="h">分析中…</h3><div class="sub" id="sub"></div>
+.err{color:#dc2626;font-weight:600}a{color:#2563eb}</style></head><body>""" + LANG_BTN + """<div class="c">
+<h3 id="h" data-t="busy">Analyzing...</h3><div class="sub" id="sub"></div>
 <div class="bar"><div class="fill" id="fill"></div></div>
 <div class="row"><span class="pct" id="pct">0%</span><span id="time"></span></div>
 <ol id="steps"></ol><div class="det" id="det"></div>
-<details><summary>詳細紀錄</summary><pre id="log"></pre></details>
-<p><a href="/">← 回首頁</a>（分析會在背景繼續）</p></div><script>
+<details><summary data-t="log">Detailed log</summary><pre id="log"></pre></details>
+<p><a href="/" data-t="home">← Home</a><span data-t="bg"></span></p></div><script>""" + I18N + """
+const T={en:{title:'Analyzing...',busy:'Analyzing...',log:'Detailed log',home:'← Home',bg:' (the analysis keeps running in the background)',
+ done:'Done, opening the preview...',failed:'The analysis failed; please send a screenshot of the detailed log',queued:'Queued',
+ el:'Elapsed ',eta:'   about {} left in this stage',min:'{m} min {s} s',sec:'{s} s'},
+zh:{title:'分析中…',busy:'分析中…',log:'詳細紀錄',home:'← 回首頁',bg:'（分析會在背景繼續）',
+ done:'完成，正在開啟預覽…',failed:'分析失敗，請把詳細紀錄截圖回報',queued:'排隊中',
+ el:'已經過 ',eta:'　本階段預估剩餘 {}',min:'{m} 分 {s} 秒',sec:'{s} 秒'}};
 const STEPS=["讀取 STEP、網格化","接觸偵測","辨識機構","掃描所有可動部件","產生預覽"];
-const fmt=s=>{s=Math.max(0,Math.round(s));const m=Math.floor(s/60),x=s%60;return m?`${m} 分 ${x} 秒`:`${x} 秒`};
-async function poll(){let s;try{s=await (await fetch('status.json?'+Date.now())).json()}catch(e){return setTimeout(poll,1000)}
- document.getElementById('h').textContent=s.name;
+const fmt=s=>{s=Math.max(0,Math.round(s));const m=Math.floor(s/60),x=s%60;return (m?t('min'):t('sec')).replace('{m}',m).replace('{s}',x)};
+let S=null;
+function draw(){const s=S;if(!s)return;
+ document.getElementById('h').textContent=s.name;document.title=s.name;
  const k=STEPS.indexOf(s.stage),fin=s.stage==='完成',bad=(s.stage||'').startsWith('失敗');
  const pct=Math.min(100,Math.max(0,s.pct||0));const F=document.getElementById('fill');F.style.width=pct+'%';F.classList.toggle('end',fin||bad);
  document.getElementById('pct').textContent=pct.toFixed(0)+'%';
- const el=Date.now()/1000-(s.t0||Date.now()/1000);let t='已經過 '+fmt(el);
- if(s.eta!=null&&s.eta>0)t+='　本階段預估剩餘 '+fmt(s.eta);document.getElementById('time').textContent=t;
+ const el=Date.now()/1000-(s.t0||Date.now()/1000);let tx=t('el')+fmt(el);
+ if(s.eta!=null&&s.eta>0)tx+=t('eta').replace('{}',fmt(s.eta));document.getElementById('time').textContent=tx;
  document.getElementById('steps').innerHTML=STEPS.map((n,i)=>{const c=fin||i<k?'done':(i==k?'cur':'');
-  return `<li class="${c}"><span class="ic">${c=='done'?'✔':(c=='cur'?'<span class="spin">◐</span>':'○')}</span>${i+1}. ${n}</li>`}).join('');
- document.getElementById('det').innerHTML=bad?`<span class="err">${s.stage}</span>`:(s.detail||'');
- document.getElementById('sub').textContent=fin?'完成，正在開啟預覽…':(bad?'分析失敗，請把詳細紀錄截圖回報':(s.stage||'排隊中'));
- document.getElementById('log').textContent=(s.log||[]).join('\\n');
- if(fin){setTimeout(()=>location.href='view/',600);return}if(bad)return;setTimeout(poll,1000)}poll();</script></body></html>"""
+  return `<li class="${c}"><span class="ic">${c=='done'?'✔':(c=='cur'?'<span class="spin">◐</span>':'○')}</span>${i+1}. ${stageText(n)}</li>`}).join('');
+ const det=document.getElementById('det');if(bad){det.innerHTML='<span class="err"></span>';det.firstChild.textContent=stageText(s.stage)}else det.innerHTML=s.detail||'';
+ document.getElementById('sub').textContent=fin?t('done'):(bad?t('failed'):(s.stage?stageText(s.stage):t('queued')));
+ document.getElementById('log').textContent=(s.log||[]).join('\\n');}
+const onLang=draw;
+async function poll(){try{S=await (await fetch('status.json?'+Date.now())).json()}catch(e){return setTimeout(poll,1000)}
+ draw();const fin=S.stage==='完成',bad=(S.stage||'').startsWith('失敗');
+ if(fin){setTimeout(()=>location.href='view/',600);return}if(bad)return;setTimeout(poll,1000)}
+applyLang();poll();</script></body></html>"""
 
 
 def _read_json(p):

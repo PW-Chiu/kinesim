@@ -1,32 +1,36 @@
-# KineSim — 從 STEP 組立自動判斷機構、模擬運動與干涉
+# KineSim — motion and interference analysis straight from STEP assemblies
 
-> 開發中（v1.0.0）。這個倉庫同時是我的開發紀錄，每一版的變更寫在 [docs/DEVLOG.md](docs/DEVLOG.md)。
+**English** | [繁體中文](README.zh-TW.md)
 
-把一個 STEP 組立檔丟進去，KineSim 會自己：
+> Work in progress. This repository is also my development log: every release is written up in [docs/DEVLOG.md](docs/DEVLOG.md).
 
-1. 讀 STEP、把每個零件網格化（自己寫的 STEP 解析器與 B-Rep 網格化，不用任何 CAD 核心）
-2. 找出零件之間的接觸，依「設計意圖規則」判斷哪些是鎖死、哪些是旋轉副／滑動副／圓柱副
-3. 組成機構（含閉迴路、皮帶、螺桿、齒輪等耦合），用螺旋理論算出整體自由度
-4. 找出真正有馬達／氣缸帶動的運動（只有被驅動的才會動）
-5. 逐一掃描每個驅動的行程，做三角形等級的碰撞判斷，找出干涉、機構極限、碰到工件
-6. 在桌面視窗裡用 3D 顯示結果，點一下標記就播放該機構的運動動畫
+Drop a STEP assembly in. KineSim then:
 
-**完全在本機計算**：不使用商用 CAD 軟體、幾何核心（OpenCASCADE 等）或任何外部 API／雲端服務。
-只用 numpy / scipy / matplotlib，加上可選的 CuPy（NVIDIA GPU 加速）與 pywebview（桌面視窗）。
-你的模型與資料不會離開電腦。
+1. Reads the STEP file and meshes every part, using its own STEP parser and B-Rep tessellator (no CAD kernel).
+2. Finds the contacts between parts. Design-intent rules then decide which contacts are fixed and which form revolute, prismatic or cylindrical joints.
+3. Assembles the mechanisms, including closed loops and couplings through belts, lead screws and gears, and computes their mobility with screw theory.
+4. Works out which motions are actually driven: only parts moved by a motor or a cylinder move.
+5. Sweeps every driven motion over its full range, with triangle-level collision checks. It reports interference, mechanical limits and contact with the workpiece.
+6. Shows the result in 3D in a desktop window. Click a marker to play that mechanism's motion.
+
+**Everything is computed locally.** No commercial CAD software, no geometry kernel (OpenCASCADE etc.), no external API or cloud service.
+It uses only numpy / scipy / matplotlib, plus the optional CuPy (NVIDIA GPU acceleration) and pywebview (desktop window).
+Your models and data never leave your computer.
 
 ---
 
-## 安裝
+## Installation
 
-### 系統需求
-- Windows 10 / 11（64 位元）。macOS / Linux 可以用「從原始碼執行」跑引擎與命令列，桌面視窗未完整測試。
-- 記憶體 8 GB 以上（大型組立建議 16 GB）。
-- 選用：NVIDIA 顯示卡（驅動 525 以上）可啟用 GPU 碰撞計算；沒有也能跑，結果相同。
-- 若視窗一片空白：安裝 Microsoft Edge WebView2 Runtime（微軟官網免費下載）。
+### Requirements
+- Windows 10 / 11 (64-bit).
+  - The desktop window is fully tested only on Windows.
+  - On macOS and Linux, you can run the engine and the command line from source.
+- 8 GB of RAM or more; 16 GB is recommended for large assemblies.
+- Optional: an NVIDIA GPU (driver 525 or newer) for GPU collision checks. Without one, everything runs on the CPU with identical results.
+- If the window stays blank, install the Microsoft Edge WebView2 Runtime (free from Microsoft).
 
-### 方法一：打包成可攜版 KineSim.exe（建議）
-不需要事先安裝 Python，需要網路。
+### Option 1: portable KineSim.exe (recommended)
+You do not need Python installed beforehand, but you need an internet connection.
 
 ```powershell
 git clone https://github.com/PW-Chiu/kinesim.git
@@ -34,59 +38,64 @@ cd kinesim
 .\build_windows.bat
 ```
 
-`build_windows.bat` 會：
-1. 從 NuGet 下載官方可攜版 Python 3.12（免安裝，放在 `dist\KineSim\python`）
-2. 安裝 numpy、scipy、matplotlib、pywebview；偵測到 NVIDIA 顯示卡時再裝 CuPy
-3. 複製程式到 `dist\KineSim\app`，產生啟動器 `dist\KineSim\KineSim.exe`
+`build_windows.bat`:
+1. Downloads the official portable Python 3.12 from NuGet into `dist\KineSim\python` (nothing is installed system-wide).
+2. Installs numpy, scipy, matplotlib and pywebview. If it finds an NVIDIA GPU, it also installs CuPy.
+3. Copies the program to `dist\KineSim\app` and builds the launcher `dist\KineSim\KineSim.exe`.
 
-完成後雙擊 `dist\KineSim\KineSim.exe`。整個 `dist\KineSim` 資料夾可以複製到別台 Windows 電腦直接使用。
-程式沒反應時，執行同資料夾的 `KineSim_debug.bat` 看錯誤訊息。
+Then double-click `dist\KineSim\KineSim.exe`. You can copy the whole `dist\KineSim` folder to another Windows PC and run it there.
+If nothing happens, run `KineSim_debug.bat` in the same folder to see the error messages.
 
-> 為什麼不用 PyInstaller 把整個程式凍結成單一 exe：CuPy 執行時要即時編譯 GPU 程式，凍結後常缺 DLL 與標頭檔。
-> 所以採用「附一份完整 Python + 小啟動器」的做法，CuPy 與一般 pip 安裝時完全相同。
+> Why not freeze everything into one exe with PyInstaller? CuPy compiles GPU code at run time, and a frozen app often misses the DLLs and headers it needs.
+> KineSim therefore ships a complete Python plus a tiny launcher, so CuPy behaves exactly as after a normal `pip install`.
 
-### 方法二：直接從原始碼執行
-需要 Python 3.10 以上（python.org 版本，安裝時勾選 *Add python.exe to PATH*）。
+### Option 2: run from source
+You need Python 3.10 or newer from python.org; tick *Add python.exe to PATH* when installing.
 
 ```powershell
 .\run_windows.bat
 ```
-第一次會建立 `.venv` 並安裝套件。手動安裝：
+On first start it creates `.venv` and installs the packages. To install by hand:
 
 ```bash
 python -m venv .venv
 .venv\Scripts\activate           # macOS / Linux: source .venv/bin/activate
 pip install -r requirements.txt
-pip install "cupy-cuda12x[ctk]"  # 選用：NVIDIA GPU
-python desktop.py                # 桌面視窗
+pip install "cupy-cuda12x[ctk]"  # optional: NVIDIA GPU
+python desktop.py                # desktop window
 ```
 
 ---
 
-## 使用
+## Usage
 
-### 桌面程式
-把 `.step` / `.stp` 拖進視窗（或點一下選檔）→ 自動分析（有進度條）→ 3D 預覽。
+### Desktop app
+The interface is in English by default. The **中文 / English** button in the top-right corner switches the language, and the app remembers your choice.
 
-| 標記顏色 | 意思 |
+Drop a `.step` / `.stp` file onto the window, or click to choose one. The analysis runs automatically with a progress bar, then the 3D preview opens.
+
+| Marker | Meaning |
 |---|---|
-| 紅 | 干涉（運動中撞到其他零件） |
-| 橘 | 碰到工件 |
-| 黃 | 機構極限（擋塊、行程端點） |
-| 綠 | 整個行程無干涉 |
+| Red | Interference: the part hits another part while moving |
+| Orange | Touches the workpiece |
+| Yellow | Mechanical limit (a stop or the end of travel) |
+| Green | Free over the whole range |
 
-點標記會播放該部件的運動動畫；左下「← 回首頁」回到上傳畫面與分析紀錄。
-同一個檔案改版後再分析，沒變的零件與機構會沿用上次結果（以零件形狀＋位置的指紋比對）。
+- Click a marker to play that part's motion.
+- *← Home* (bottom left) returns to the upload page and the list of analyses.
+- If you analyse a new revision of the same file, unchanged parts and mechanisms reuse the earlier results. Parts are matched by a fingerprint of their shape and position.
 
-### 命令列
+> Note: the 3D preview and the analysis messages are still mostly in Chinese. Translating them is on the to-do list.
+
+### Command line
 ```bash
-python run_step.py 組立.step work/                                 # 解析 → 網格 → 接觸 → 機構，結果存在 work/
-python run_step.py 組立.step work/ --sweep 5:0 --step 3 --range 150  # 掃描第 5 個機構的第 0 個關節
-python app.py                                                      # 瀏覽器版，開 http://localhost:8080
+python run_step.py assembly.step work/                                  # parse -> mesh -> contacts -> mechanisms, results in work/
+python run_step.py assembly.step work/ --sweep 5:0 --step 3 --range 150  # sweep joint 0 of mechanism 5
+python app.py                                                           # browser version at http://localhost:8080
 ```
 
-### 手動修正（overrides.json）
-放在工作資料夾，用來補充自動判斷不到的意圖，例如：
+### Manual corrections (overrides.json)
+Put an `overrides.json` file in the job folder to tell KineSim design intent it cannot infer, for example:
 ```json
 {
   "workpiece": ["drum"],
@@ -94,67 +103,84 @@ python app.py                                                      # 瀏覽器�
   "ignore_pairs": [[387, 388]]
 }
 ```
-`ignore_pairs` 表示這兩個零件之間的碰撞不算（例如 CAD 畫成互相穿插的密封件）。
+`ignore_pairs` lists part pairs whose collisions do not count, for example seals drawn overlapping in CAD.
 
-### 環境變數
-| 變數 | 作用 |
+### Environment variables
+| Variable | Effect |
 |---|---|
-| `KINESIM_WORKERS=6` | 指定平行運算的程序數（預設依 CPU 核心與可用記憶體自動決定） |
-| `KINESIM_GPU=0` | 強制只用 CPU |
-| `KINESIM_JOBS=路徑` | 分析紀錄存放的資料夾 |
+| `KINESIM_WORKERS=6` | Number of worker processes (by default chosen from CPU cores and free memory) |
+| `KINESIM_GPU=0` | Force CPU only |
+| `KINESIM_JOBS=path` | Folder where analyses are stored |
 
 ---
 
-## 運作原理（簡述）
+## How it works (in short)
 
-- **接觸 → 自由度**：每個接觸點 (p, n) 給一條限制 n·(v + ω×p) = 0；整組疊成矩陣做 SVD，零空間就是允許的相對運動
-  （旋轉／滑動／圓柱／平面／球面／固定）。這是螺旋理論，不需要訓練資料。
-- **設計意圖規則**：螺絲鎖固、軸承配合、氣缸缸筒與活塞桿、同軸同徑孔推定銷軸、平放接觸＝螺絲鎖固……
-  把幾何上「可以動」但設計上不會動的接觸處理掉（規則清單見 [docs/DEVLOG.md](docs/DEVLOG.md)）。
-- **驅動傳遞**：自由度只代表「能動」。從馬達、氣缸出發，沿皮帶、螺桿、齒輪、連桿往下傳，只有被帶動的部件才會動。
-- **運動求解**：固定比例的機構用指數積（product of exponentials）封閉解直接算姿態；其他用中點積分＋牛頓漂移修正，
-  閉迴路一起解。
-- **干涉判斷**：網格加速的三角形對三角形檢查，撞到後二分到約 0.01 mm／0.01°。
-  同姿態的零件合併查詢、移動件在自己的座標系查詢靜態件（快取空間索引），可用 GPU 跑精確判斷。
-  導軌上滑動、軸上轉動的「設計上本來就貼合」的面不算干涉；具名線軌（MGN12、HGR20…）上嵌著的滑塊密封件也不算。
+- **Contacts → degrees of freedom.** Every contact point (p, n) gives one constraint, n·(v + ω×p) = 0. Stacking these constraints into a matrix and taking its SVD gives the null space, which is the allowed relative motion: revolute, prismatic, cylindrical, planar, spherical or fixed. This is screw theory, so no training data is needed.
+- **Design-intent rules.** These rules handle contacts that could move geometrically but do not move by design. Examples:
+  - screws clamp the parts they hold;
+  - bearings are press-fitted;
+  - a cylinder barrel and its rod form a stroke;
+  - coaxial holes of the same size mean a pin left out of the CAD model;
+  - parts lying flat against each other are bolted together.
 
-## 程式結構
+  The full list is in [docs/DEVLOG.md](docs/DEVLOG.md).
+- **Actuation.** Mobility only says what *can* move. Motion is propagated from motors and cylinders through belts, lead screws, gears and linkages, and only the parts that are actually driven move.
+- **Motion solving.**
+  - Fixed-ratio mechanisms are solved in closed form with the product of exponentials.
+  - Everything else uses midpoint integration with Newton drift correction.
+  - Closed loops are solved together.
+- **Interference.** Collision checks are triangle-vs-triangle on an acceleration grid. When a hit is found, the limit is bisected down to about 0.01 mm / 0.01°.
+  - Bodies in the same pose are queried together.
+  - A moving body is queried in its own frame against a cached spatial index of the static ones.
+  - The exact test can run on the GPU.
+- **Surfaces that touch by design are not hits.** These include faces sliding along a guide, faces turning on a shaft, and carriage seals wrapped around a named linear rail (MGN12, HGR20…).
 
-| 檔案 | 內容 |
+## Code layout
+
+| File | Contents |
 |---|---|
-| `step_reader.py` | 自寫 STEP (ISO 10303-21) 解析器、組立樹、座標轉換 |
-| `step_mesh.py` | 自寫 B-Rep 網格化：平面／圓柱／圓錐／球／環面／NURBS＋修剪邊界 |
-| `layout.py`, `analyze_layout.py` | 接觸偵測、設計意圖規則、剛體群組、關節 |
-| `fasteners.py`, `multibody.py`, `workpiece.py` | 螺絲螺帽、一個零件內含多個實體、工件判斷 |
-| `mechanism.py` | 關節約束、整體自由度、網格加速碰撞 |
-| `belts.py`, `dragchains.py` | 皮帶耦合、拖鏈顯示 |
-| `actuation.py` | 驅動傳遞：哪些運動真的有東西帶動 |
-| `assess.py` | 整體評估：選驅動、掃描、結果整理 |
-| `simulate.py` | 運動掃描與干涉判斷核心 |
-| `parallel.py`, `gpu.py` | 多核心、GPU（CuPy）加速 |
-| `fingerprint.py` | 零件指紋：改版時沿用沒變的結果 |
-| `cycle.py`, `dynamics.py` | 工作循環、工件剛體動力學（重力、摩擦） |
-| `viewer_export.py`, `viewer/index.html` | 3D 預覽資料與網頁檢視器 |
-| `app.py`, `desktop.py`, `launcher.py` | 分析流程、桌面視窗、exe 啟動器 |
-| `bench/` | 自動出題、自動批改的求解器基準測試 |
-| `kinesim.py`, `keyframes.py`, `reuse.py`, `ai_layer.py`, … | 早期原型（STL 輸入、多姿態推論、設計重用、AI 推測層） |
+| `step_reader.py` | STEP (ISO 10303-21) parser, assembly tree, placements |
+| `step_mesh.py` | B-Rep tessellator: plane / cylinder / cone / sphere / torus / NURBS with trimming |
+| `layout.py`, `analyze_layout.py` | Contact detection, design-intent rules, rigid groups, joints |
+| `fasteners.py`, `multibody.py`, `workpiece.py` | Screws and nuts, parts made of several solids, workpiece detection |
+| `mechanism.py` | Joint constraints, global mobility, grid-accelerated collision |
+| `belts.py`, `dragchains.py` | Belt coupling, drag-chain display |
+| `actuation.py` | Actuation: which motions are really driven |
+| `assess.py` | Overall assessment: choosing drivers, sweeps, result summary |
+| `simulate.py` | Motion sweep and interference core |
+| `parallel.py`, `gpu.py` | Multi-core and GPU (CuPy) acceleration |
+| `fingerprint.py` | Part fingerprints: reuse unchanged results across revisions |
+| `cycle.py`, `dynamics.py` | Work cycles, rigid-body dynamics of the workpiece (gravity, friction) |
+| `viewer_export.py`, `viewer/index.html` | 3D preview data and the web viewer |
+| `app.py`, `desktop.py`, `launcher.py` | Analysis pipeline and pages, desktop window, exe launcher |
+| `bench/` | Self-generating, self-grading solver benchmark |
+| `kinesim.py`, `keyframes.py`, `reuse.py`, `ai_layer.py`, … | Early prototypes: STL input, multi-pose inference, design reuse, AI hypothesis layer |
 
-## 測試
+## Tests
 
 ```bash
 python bench/run_bench.py four_bar,slider_crank,hinge_stop,slider_stop,cylinder_lever 3
 ```
-每個案例：程式產生機構 → 寫成真正的 STEP → 完整流程 → 與理論解比對
-（四連桿 Freudenstein、曲柄滑塊閉合解、擋塊接觸角、氣缸餘弦定律）。
-隨機變化尺寸、整體旋轉、零件原點、間隙、銷軸畫法、零件名稱有無意義。
+Each case works like this:
+1. The benchmark generates a mechanism.
+2. It writes the mechanism as a real STEP file.
+3. The STEP file runs through the full pipeline.
+4. The result is compared with the closed-form answer:
+   - four-bar: Freudenstein equation;
+   - slider-crank: closed-form solution;
+   - stop blocks: contact angle;
+   - cylinder lever: law of cosines.
 
-v1.0.0：**156 / 156 通過**，運動誤差 < 1e-8，干涉極限誤差 ≤ 0.072 mm／°。詳見 [bench/README.md](bench/README.md)。
+Each run randomizes the size, overall rotation, part origins, clearance, how pins are drawn, and whether part names are meaningful.
 
-## 目前限制
-- 開發階段，規則仍在調整，結果請當參考並人工確認標示「待確認」的關節。
-- 接觸是雙向限制：無法單靠幾何分辨「放在上面」與「被夾住」，需要工件名稱或手動修正。
-- 凸輪等非固定比例耦合尚未處理；齒輪只處理固定比例。
-- 桌面視窗目前只在 Windows 上完整測試。
+v1.0.0 result: **156 / 156 cases pass**. Kinematic error is below 1e-8, and interference-limit error is at most 0.072 mm / °. See [bench/README.md](bench/README.md).
 
-## 授權
+## Current limitations
+- KineSim is still in development, and the rules are still being tuned. Treat the results as guidance, and check by hand any joint marked "to be confirmed".
+- A contact constrains both ways, so geometry alone cannot tell "resting on" from "clamped". Workpiece names or manual corrections settle that.
+- Couplings with a varying ratio, such as cams, are not handled yet. Gears are handled with fixed ratios only.
+- The desktop window is fully tested only on Windows.
+
+## License
 [Apache License 2.0](LICENSE)

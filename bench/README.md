@@ -1,30 +1,49 @@
-# 求解器基準測試（自動出題、自動批改）
+# Solver benchmark (self-generating, self-grading)
+
+**English** | [繁體中文](README.zh-TW.md)
 
 ```bash
-python bench/run_bench.py four_bar,slider_crank,hinge_stop,slider_stop,cylinder_lever 3   # 156 個案例
-# 結果寫到 bench/out/（可用環境變數 KINESIM_BENCH_DIR 改位置）
+python bench/run_bench.py four_bar,slider_crank,hinge_stop,slider_stop,cylinder_lever 3   # 156 cases
+# results go to bench/out/ (set KINESIM_BENCH_DIR to change it)
 ```
-每個案例：程式產生機構 → 寫成真正的 STEP（stepwriter.py）→ 完整流程（讀檔、網格化、接觸、規則、機構、模擬）
-→ 與理論解比對。隨機變化：尺寸、整體擺放（任意旋轉）、零件原點、間隙 0 / 0.1 mm、
-銷軸 整合 / 獨立零件 / 省略、零件名稱 有意義 / 無意義（part01…）。
+Each case runs end to end:
+1. The program generates a mechanism.
+2. `stepwriter.py` writes it as a real STEP file.
+3. The STEP file goes through the full pipeline: reading, meshing, contacts, rules, mechanisms, simulation.
+4. The result is compared with the theoretical answer.
 
-| 機構 | 標準答案 |
+Each case randomizes:
+- dimensions and overall placement (any rotation);
+- part origins;
+- clearance (0 or 0.1 mm);
+- how pins are drawn (integrated, a separate part, or left out);
+- part names (meaningful or meaningless, such as `part01…`).
+
+| Mechanism | Reference answer |
 |---|---|
-| 四連桿 | Freudenstein 閉合解（搖桿角 vs 曲柄角，轉滿 360°） |
-| 曲柄滑塊 | x(θ) = r cosθ + √(l² − (r sinθ − e)²) |
-| 鉸鏈＋擋塊 | 擋柱接觸角 φ ± asin((w + r)/R0)（獨立幾何，不經碰撞程式） |
-| 滑軌＋擋塊 | 間隙距離 |
-| 氣壓缸推桿 | 餘弦定律：擺臂角 vs 缸長（行程驅動） |
+| Four-bar | Freudenstein closed form (rocker angle vs crank angle, full 360° turn) |
+| Slider-crank | x(θ) = r cosθ + √(l² − (r sinθ − e)²) |
+| Hinge + stop | Contact angle with the stop post, φ ± asin((w + r)/R0) (independent geometry, not using the collision code) |
+| Slide + stop | Gap distance |
+| Cylinder lever | Law of cosines: lever angle vs cylinder length (stroke-driven) |
 
-結果（第 7 輪）：156/156 通過；運動誤差 < 1e-8；干涉極限誤差 ≤ 0.072°/mm；軸線誤差 0。
+Result (round 7): 156/156 pass. Kinematic error is below 1e-8, interference-limit error is at most 0.072°/mm, and axis error is 0.
 
-## 這輪找到並修正的問題
-1. 求解器 bug：負方向旋轉被當成純平移（apply_twist）→ 影響所有「−方向」模擬
-2. R5 依賴中文名稱 → 無名稱機構全部被鎖死；改為保留並標「待確認」
-3. R9 把兩件式鉸鏈的擺臂當墊片 → 改為「迴轉對稱＋小尺寸」才算墊片
-4. R11 推定銷軸只認耳座名稱 → 通用：任何接觸件的同軸同徑孔（多組孔＝螺栓孔＝固定）
-5. 推力面例外只看軸承 → 同時看推定銷軸
-6. 獨立銷軸造成空轉自由度 → R12 同軸連接件（迴轉對稱、連到 ≥2 個零件）
-7. 接觸軸線吸附容許太小、重複旋轉副互相拉扯 → 依孔徑吸附 + R13 去重
-8. 氣壓缸要靠型號才認得 → R6 通用：閉迴路內的圓柱副＝致動器／導桿，末端的才是壓入
-9. 初始貼合被當穿插、整對零件被跳過 → 「穿刺點在內部、斜向穿過」才算干涉；同軸同徑圓柱面不算
+## Problems found and fixed in that round
+1. **Solver bug:** a negative-direction rotation was treated as a pure translation (`apply_twist`). This affected every "−" sweep.
+2. **R5 relied on Chinese part names**, so mechanisms with meaningless names were all locked. Now the joint is kept and marked "to be confirmed".
+3. **R9 took the arm of a two-piece hinge for a washer.** Now a part counts as a washer only if it is rotationally symmetric and small.
+4. **R11 (assumed pin) only recognised lug names.** Now it applies to any coaxial holes of the same size on contacting parts; several such holes mean bolt holes, which stay fixed.
+5. **The thrust-face exception only looked at bearings.** Now it also looks at assumed pins.
+6. **A separate pin gave an idle degree of freedom.** New rule R12: a coaxial connector that is rotationally symmetric and touches two or more parts.
+7. **Two problems with contact axes:**
+   - the snap tolerance was too small;
+   - duplicate revolute joints pulled against each other.
+
+   Fix: snapping now depends on the hole diameter, and rule R13 removes duplicates.
+8. **Cylinders were only recognised by their model numbers.** R6 is now general: a cylindrical joint inside a closed loop is an actuator or guide rod, and only one at the end of a chain is a press fit.
+9. **Two false-penetration problems:**
+   - parts touching at rest were treated as penetrating;
+   - whole part pairs were being skipped.
+
+   Fix: only a piercing point inside the other part that crosses at an angle counts as interference. Coaxial cylinder faces of the same diameter do not count.
