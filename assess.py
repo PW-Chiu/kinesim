@@ -43,6 +43,26 @@ def choose_drivers(m, null, poses):
             return 1.9                     # a belt-driven axis: swept along its slide, the motor turns with it
         return 3
     belted = bool(m.get("belts"))
+    # a body that only spins on one axis between two others (a bearing drawn as one solid between a pulley
+    # and its shaft): its own spin is a motion of nothing; driving through it would sweep the pulley's
+    # motion a second time (a whole CoreXY gantry, minutes each)
+    byg = collections.defaultdict(list)
+    for j in m["joints"]:
+        byg[j["g1"]].append(j)
+        byg[j["g2"]].append(j)
+    idle = set()
+    for g, js in byg.items():
+        if g == m["ground"] or len(js) < 2 or any(j["kind"] != "R" for j in js):
+            continue
+        d0, p0_ = np.asarray(js[0]["d"], float), np.asarray(js[0]["p"], float)
+        d0 = d0 / np.linalg.norm(d0)
+        if all(abs(np.asarray(j["d"], float) @ d0) / np.linalg.norm(j["d"]) > 0.9999 and
+               np.linalg.norm(np.cross(np.asarray(j["p"], float) - p0_, d0)) < 0.5 for j in js):
+            idle.add(g)
+    pr0 = prio
+
+    def prio(j):
+        return 5 if (j["g1"] in idle or j["g2"] in idle) else pr0(j)
     order = sorted(range(len(m["joints"])), key=lambda i: prio(m["joints"][i]))
     rows, chosen = [], []
     for i in order:
@@ -700,12 +720,52 @@ def _assess_loop(L, A, res, mechs, log, max_sweeps, only=None, progress=None, wo
         import parallel
         log(f"平行運算：{nw} 個核心（電腦共 {os.cpu_count()} 個執行緒，可用記憶體 {_avail_mem_gb():.1f} GB，"
             f"每個核心約需 0.9 GB；關閉其他程式可多開幾個）")
-        for k, (key, rec, line) in enumerate(parallel.run_sweeps(L, A, res, mechs, plan, tasks, nw)):
-            out[key] = rec
-            if line:
-                log(line)
-            if progress:
-                progress((k + 1) / total, f"掃描可動部件 {k + 1}/{total}（{nw} 核心並行）", k + 1, total)
+        import threading
+        import shutil
+        run_dir = os.path.join(L._wd, "_running")
+        shutil.rmtree(run_dir, ignore_errors=True)
+        state = {"k": 0, "stop": threading.Event()}
+        lock = threading.Lock()
+
+        def detail():
+            # the count, and what the cores are sweeping right now and for how long
+            s_ = f"掃描可動部件 {state['k']}/{total}（{nw} 核心並行）"
+            now, cur = time.time(), []
+            try:
+                for fn in os.listdir(run_dir):
+                    try:
+                        b_ = json.load(open(os.path.join(run_dir, fn), encoding="utf-8"))
+                        cur.append((now - b_["t"], b_["parts"] or b_["label"]))
+                    except Exception:
+                        pass
+            except OSError:
+                pass
+            if cur:
+                cur.sort(reverse=True)
+                fmt = lambda t: f"{int(t // 60)} 分 {int(t % 60)} 秒" if t >= 60 else f"{int(t)} 秒"
+                s_ += "　正在掃描：" + "；".join(f"{n}（{fmt(t)}）" for t, n in cur[:4])
+            return s_
+
+        def beat():                          # keeps the progress page alive during long sweeps
+            while not state["stop"].wait(2.0):
+                if progress:
+                    with lock:
+                        progress(state["k"] / total, detail(), state["k"] or None, total)
+        hb = threading.Thread(target=beat, daemon=True)
+        hb.start()
+        try:
+            for k, (key, rec, line) in enumerate(parallel.run_sweeps(L, A, res, mechs, plan, tasks, nw)):
+                out[key] = rec
+                if line:
+                    log(line)
+                state["k"] = k + 1
+                if progress:
+                    with lock:
+                        progress((k + 1) / total, detail(), k + 1, total)
+        finally:
+            state["stop"].set()
+            hb.join(5)
+            shutil.rmtree(run_dir, ignore_errors=True)
     else:
         for k, (mi, di) in enumerate(tasks):
             if progress:
@@ -953,7 +1013,15 @@ def sweep_driver(L, A, res, m, mi, drivers, di, cache):
     """Sweep one driver of mechanism mi over its whole range. Returns (record or None, log line).
     A machine that is unchanged since an earlier run of a similar file takes that run's record."""
     _last_key[0] = None
+    trace = os.environ.get("KINESIM_SWEEP_TRACE")        # diagnostics: one line per sweep, start and end
+    if trace:
+        t_ = time.time()
+        with open(trace, "a", encoding="utf-8") as f_:
+            f_.write(f"START {os.getpid()} {mi} {di} {m['joints'][di]['label']} | {al.gname(A, m['joints'][di]['g1'], 3)} | {al.gname(A, m['joints'][di]['g2'], 3)}" + chr(10))
     rec, line = _sweep_driver(L, A, res, m, mi, drivers, di, cache)
+    if trace:
+        with open(trace, "a", encoding="utf-8") as f_:
+            f_.write(f"END {os.getpid()} {mi} {di} {time.time() - t_:.1f}s {line}" + chr(10))
     if rec is not None:
         # always this sweep's own key (a record copied from an identical roller must not keep the key of
         # the roller it was copied from)
@@ -1025,9 +1093,32 @@ def _sweep_driver(L, A, res, m, mi, drivers, di, cache):
             # the same motion as in the whole mechanism (else keep the whole one)
             X, Xr = x.reshape(-1, 6), x_r.reshape(-1, 6)
             ix = {g: k for k, g in enumerate(m["groups"])}
-            ok_ = max(np.abs(X[ix[g]] - Xr[k]).max() for k, g in enumerate(m_r["groups"])) <= 1e-4 * max(1.0, np.abs(X).max())
-            if ok_:
+            tol_ = 1e-4 * max(1.0, np.abs(X).max())
+            bad = [g for k, g in enumerate(m_r["groups"]) if np.abs(X[ix[g]] - Xr[k]).max() > tol_]
+            if not bad:
                 S, xs = S_r, x_r
+            elif drv["g1"] not in bad and drv["g2"] not in bad and len(bad) < len(moving):
+                # the two solutions differ only on bodies whose motion is barely fixed (a toolhead hanging on
+                # one rod line, held only by belt clamps, swinging along with the bed's lead screws): they
+                # are not driven by this joint.  Hold them where they are and sweep the rest; accepted only
+                # if every other body still moves exactly as in the whole mechanism.
+                # (a body tied in by a belt alone has no joint to fix its own turning: it is compared with
+                # nothing and keeps riding along, held still it would stop the belt)
+                jointed = {g for j in m["joints"] for g in (j["g1"], j["g2"])}
+                hold = {g for g in bad if g in jointed}
+                firm = [g for g in moving if g not in hold]
+                m_r2 = reduced_mechanism(m, firm) if hold else None
+                if m_r2 is not None:
+                    js_r2 = {id(j) for j in m_r2["joints"]}
+                    S_r2 = LockedSweeper(L, A, res, m_r2, drv, locks=[j for j in locks if id(j) in js_r2])
+                    S_r2._gang_k = tuple(id(j) for j in S_r2.locks)
+                    S_r2._gang = [S.gang_rate(j) for j in S_r2.locks]
+                    x_r2 = S_r2.solve_twist({g: (np.eye(3), np.zeros(3)) for g in m_r2["groups"]})
+                    if x_r2 is not None:
+                        X2 = x_r2.reshape(-1, 6)
+                        if all(np.abs(X[ix[g]] - X2[k]).max() <= tol_ for k, g in enumerate(m_r2["groups"])
+                               if g in firm and g in jointed):
+                            S, xs, moving = S_r2, x_r2, firm
     if drv["kind"] in ("R", "P") and len(moving) == 1 and m["source"] != "keyframe":
         S._const = xs
     elif m["source"] != "keyframe" and os.environ.get("KINESIM_NO_TREE") != "1":
@@ -1147,6 +1238,11 @@ def _sweep_driver(L, A, res, m, mi, drivers, di, cache):
         return dict(mech=mi, driver=drv["label"], status="error", note=repr(e)[:120], parts=summ(names)), None
     rec = classify(L, A, m, drv, out, names, rng, stroke)
     rec.update(mech=mi, copies=1, sweep_s=round(time.time() - ts, 1), reused=False)
+    tmo = [k for k in "+-" if isinstance(out.get(k), dict) and out[k].get("reason") == "timeout"]
+    if tmo:
+        u_ = "°" if drv["kind"] == "R" else " mm"
+        rec["note"] = (rec.get("note") or "") + "；掃描時間超過上限，只檢查到 " + "、".join(
+            f"{out[k]['limit']:+.1f}{u_}" for k in tmo)
     rec.update(base)
     rec.pop("hit_pose", None)
     lo_, hi_ = rec["minus"], rec["plus"]

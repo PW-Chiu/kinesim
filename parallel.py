@@ -9,6 +9,7 @@ import os
 import pickle
 import sys
 import tempfile
+import time
 
 _W = {}
 
@@ -277,6 +278,20 @@ def _sweep_task(task):
 def _sweep_task_run(task):
     import assess
     mi, di = task
+    # what this worker is sweeping now, for the progress page ("now sweeping: ... for 3 min"): a long
+    # sweep (a gear train, a big frame) otherwise leaves the count standing still with no sign of life
+    beat = os.path.join(_W["L"]._wd, "_running", f"{os.getpid()}.json")
+    try:
+        import json as _json
+        import analyze_layout as _al
+        m_ = _W["mechs"][mi]
+        j = m_["joints"][di]
+        g_ = j["g1"] if j["g2"] == m_["ground"] else j["g2"]          # the side that moves, not the frame
+        os.makedirs(os.path.dirname(beat), exist_ok=True)
+        with open(beat, "w", encoding="utf-8") as f_:
+            _json.dump({"t": time.time(), "label": str(j.get("label", ""))[:16], "parts": _al.gname(_W["A"], g_, 2)[:40]}, f_, ensure_ascii=False)
+    except Exception:
+        pass
     try:
         rec, line = assess.sweep_driver(_W["L"], _W["A"], _W["res"], _W["mechs"][mi], mi, _W["plan"][mi][1], di, _W["cache"])
     except MemoryError:
@@ -284,6 +299,11 @@ def _sweep_task_run(task):
     except Exception as e:
         rec, line = dict(mech=mi, driver=_W["mechs"][mi]["joints"][di]["label"], status="error",
                          note=repr(e)[:120], parts=""), f"[{mi}] error {e!r}"[:160]
+    finally:
+        try:
+            os.remove(beat)
+        except OSError:
+            pass
     return task, rec, line
 
 

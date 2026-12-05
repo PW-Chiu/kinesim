@@ -378,6 +378,20 @@ def classify(L, A, mechs, plan, log=print):
                     rows.append([joint_rate(j, v, idx, p0) for v in null])
                     info.append((name, f"馬達→{via}", conf, k, True))
                     break
+        # a belt modelled with its pulleys and carriage but whose motor is not in the file (only the pulley on
+        # a bare shaft, as a printer's A/B steppers often are): like a lead screw without a motor, a toothed
+        # belt is there to be driven, so its pulleys count as presumed sources
+        srcj = {k for k, _, _, _ in src.get(mi, [])}
+        for ch in (m.get("belts") or []):
+            gs = {s_[0] for sp in ch for s_ in (sp[0], sp[1])} - {m["ground"]}
+            js = [k for k, j in enumerate(m["joints"]) if j["kind"] == "R" and (j["g1"] in gs or j["g2"] in gs)]
+            carries = any(j["kind"] in ("P", "C") and (j["g1"] in gs or j["g2"] in gs) for j in m["joints"])
+            if not js or not carries or any(k in srcj for k in js):
+                continue                                # (a belt only linking pulleys is driven by what turns them)
+            for k in js:
+                rows.append([joint_rate(m["joints"][k], v, idx, p0) for v in null])
+                info.append(("皮帶（未見馬達，推定由馬達驅動）", "馬達→皮帶（推定）", 0.5, k, True))
+            any_src = True
         GD = np.array([[joint_rate(m["joints"][d], v, idx, p0) for v in null] for d in drivers])
         for c, di in enumerate(drivers):
             j = m["joints"][di]
@@ -396,7 +410,9 @@ def classify(L, A, mechs, plan, log=print):
             try:
                 e = np.zeros(len(drivers))
                 e[c] = 1.0
-                cvec = np.linalg.solve(GD.T @ GD + 1e-12 * np.eye(len(drivers)), GD.T @ e)     # motion: this driver alone
+                # motion: this driver alone (least norm: fewer drivers than motions when a body only spins
+                # on its axis, which nobody drives)
+                cvec = np.linalg.lstsq(GD, e, rcond=None)[0]
                 h = np.asarray(rows) @ cvec
             except np.linalg.LinAlgError:
                 h = np.zeros(len(rows))

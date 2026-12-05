@@ -6,6 +6,39 @@ Newest first. Version numbers are the GitHub releases (from v1.0.0); the interna
 
 ---
 
+## v1.2.1 (internal v37.0) — 2026-12-05: 3D printers, faster sweeps
+
+Tested on two open-source 3D printers (a Voron-style Trident and an Ender 3 NG, about 4,600 parts). The big one took 45 minutes before and about 4–6 minutes now.
+
+- **Speed:**
+  - the mobility solve is split into independent chains (one big SVD became many small ones);
+  - the interference broad phase only looks at overlapping boxes;
+  - a long thin triangle no longer holds up a GPU launch;
+  - a curved STEP edge keeps only the points it needs (a 1 mm SMD resistor had 12,000 triangles);
+  - finished sweeps release their GPU memory;
+  - a sweep that would take very long stops at a time budget and says how far it got.
+- **Progress page:** shows what each core is sweeping right now and for how long.
+- **Recognition:**
+  - a hinge needs a bearing in the stack or two hinge leaves, so a door screwed to the frame by its hinge stays a door;
+  - belt clamps, tensioners and belt guards are no longer read as belts;
+  - belt paths are sampled over the whole belt surface, not just its vertices;
+  - electronic parts on a circuit board (SMD parts, headers, pins) are soldered to the board instead of each becoming a mechanism (335 sweeps down to 120 on the printer);
+  - a guide rod held at its ends is part of the frame, so the toolhead no longer rocks about a single rod;
+  - a lead-screw nut drives the motion instead of being bolted to the screw;
+  - a bearing spinning alone between a pulley and its shaft is not swept as a separate motion;
+  - a belt that carries a carriage but whose motor is not in the file is presumed motor-driven (like a lead screw without a motor), so the printer's X / Y run under **Cycle All Drives**.
+- **3D view:**
+  - **Explode View** works again when the file has manual corrections (it did nothing before) and while picking parts;
+  - manual parts (doors, lids) have a hand marker;
+  - a door left open stays open while parts are picked behind it;
+  - in the flow simulation the workpiece rests on the roller tops and falls when they drop away.
+- **App:**
+  - the language choice is kept in a settings file, because the desktop window gets a new address at every start;
+  - closing the window also stops an analysis still running in the background;
+  - the version is shown bottom right.
+
+---
+
 ## v1.2.0 (internal v36.9) — 2026-12-04: clearer pages (dashboard layout)
 
 The layout was discussed with Gemini, three directions were mocked up (`docs/design/ui-options.html`), and the dashboard option (B) was chosen.

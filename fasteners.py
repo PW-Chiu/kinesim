@@ -176,6 +176,9 @@ def _axis_dist_ok(T, e1, e2, rc):
 
 
 SCREW = re.compile(r"screw|SHCS|BHCS|FHCS|HHCS|bolt|螺丝|螺絲|螺栓|螺钉|螺釘|\bM\d+(?:\.\d+)?\s?[xX×]\s?\d+", re.I)
+HINGE = re.compile(r"hinge|铰链|鉸鏈|合页|合頁", re.I)
+# what a hinge pin turns in: a flanged ball bearing (F695 2RS), a bushing
+TURNS_IN = re.compile(r"bearing|bushing|(?<![A-Za-z0-9])F\d{3,4}(?!\d)|(?<![A-Za-z0-9])\d{3,4}\s*-?\s*(?:2RS|RS|ZZ|2Z)|軸承|轴承|軸套|轴套|衬套|襯套", re.I)
 PIVOT_HINT = re.compile(r"hinge|door|latch|lever|\blid\b|flap|hatch|gate|swing|pivot|"
                         r"铰|鉸|合页|合頁|门(?!架|型|式)|門(?!架|型|式)|摆臂|擺臂|摇臂|搖臂|翻盖|翻蓋", re.I)
 
@@ -259,7 +262,15 @@ def apply(L, N, node_name, contacts, U, log=print, accept=(), reject=()):
             U("R1 hardware", mem[0], i)
         single = len(order) >= 2 and all(naxes[frozenset((order[0], o))] == 1 for o in order[1:])
         hinted = any(PIVOT_HINT.search(node_name[o]) for o in order[1:]) if len(order) >= 2 else False
-        pivot = st["key"] in accept and st["key"] not in reject
+        # a hinge says what it is: the only screw joining a part named hinge to the next (an M5 through the
+        # hinge arm's flanged bearing into the base) is its pin, so it starts switched on (the user can still
+        # switch it off); door / lever / latch names stay
+        # only a hint, those are bolted on as often as they swing
+        # (a screw holding a hinge leaf on the door or the frame is no pin: the pin goes through a bearing
+        # or through both leaves)
+        hinge = len(order) >= 2 and any(HINGE.search(node_name[o]) for o in order) and (
+            any(TURNS_IN.search(node_name[o]) for o in order) or sum(1 for o in order if HINGE.search(node_name[o])) >= 2)
+        pivot = (st["key"] in accept or (single and hinge)) and st["key"] not in reject
         if single:
             cands.append(dict(key=st["key"], o=st["ax"]["o"], d=st["ax"]["d"], parts=list(order), fasteners=list(mem),
                               on=bool(pivot), hinted=bool(hinted)))

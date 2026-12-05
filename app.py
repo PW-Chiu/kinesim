@@ -17,17 +17,47 @@ import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+APP_VERSION = "1.2.1"                                         # the GitHub release this code is (shown bottom right)
 RES = getattr(sys, "_MEIPASS", HERE)                         # bundled resources (PyInstaller) or source folder
 _base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else HERE
 JOBS = os.environ.get("KINESIM_JOBS") or os.path.join(_base, "jobs")
 os.makedirs(JOBS, exist_ok=True)
+# small user settings kept next to the jobs folder (the desktop window gets a new port every start, so the
+# browser's own storage forgets them)
+SETTINGS = os.path.join(os.path.dirname(os.path.abspath(JOBS)), "kinesim_settings.json")
+
+
+def get_setting(key, default=None):
+    try:
+        return json.load(open(SETTINGS, encoding="utf-8")).get(key, default)
+    except Exception:
+        return default
+
+
+def set_setting(key, value):
+    try:
+        cur = json.load(open(SETTINGS, encoding="utf-8"))
+    except Exception:
+        cur = {}
+    cur[key] = value
+    tmp = SETTINGS + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(cur, f, ensure_ascii=False)
+    os.replace(tmp, SETTINGS)
+
+
+def lang_tag():
+    """the language the user last chose, handed to the page before i18n.js runs"""
+    lang = get_setting("lang")
+    return (f'<script>window.KS_VER={json.dumps(APP_VERSION)};'
+            + (f'window.KS_LANG={json.dumps(lang)};' if lang in ("en", "zh") else "") + '</script>')
 
 # Shared language switch for the home and progress pages: English by default, the choice is kept in the
 # browser (localStorage "kinesim_lang").  Stage names stay Chinese inside status.json (they are keys); the
 # pages translate them for display.
 I18N = r"""
 const LANG_KEY='kinesim_lang';
-let LANG=(()=>{try{return localStorage.getItem(LANG_KEY)||'en'}catch(e){return 'en'}})();
+let LANG=window.KS_LANG||(()=>{try{return localStorage.getItem(LANG_KEY)||'en'}catch(e){return 'en'}})();
 function stageText(s){s=String(s||'');return window.KS?KS.stage(s):s}
 function trText(s){return LANG==='en'&&window.KS?KS.tr(s):s}
 function t(k){return (T[LANG]&&T[LANG][k])||T.zh[k]||k}
@@ -364,7 +394,7 @@ def run_job(jid):
 
 # results of an earlier job on the same file are reused; bump these when the code that makes them changes
 GEOMETRY_VER = "3"          # leaves / meshes / contacts  (3: STEP length unit read, files in m / inch)
-ANALYSIS_VER = "41"         # mechanism recognition and sweeps
+ANALYSIS_VER = "45"         # mechanism recognition and sweeps
 GEOMETRY_FILES = ("leaves.pkl", "meshes.pkl", "contacts.pkl")
 ANALYSIS_FILES = ("assessment.pkl", "assessment_meta.pkl", "assess_prep.pkl")
 
@@ -467,6 +497,8 @@ class H(http.server.SimpleHTTPRequestHandler):
 
     def send_viewer_file(self, name):
         data = open(os.path.join(RES, "viewer", name), "rb").read()
+        if name.endswith(".html"):
+            data = data.replace(b'<script src="i18n.js"></script>', lang_tag().encode() + b'<script src="i18n.js"></script>')
         self.send_response(200)
         self.send_header("Content-Type", "text/javascript; charset=utf-8" if name.endswith(".js") else "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
@@ -475,7 +507,7 @@ class H(http.server.SimpleHTTPRequestHandler):
         self.wfile.write(data)
 
     def send_html(self, html):
-        b = html.encode()
+        b = html.replace('<script src="/i18n.js"></script>', lang_tag() + '<script src="/i18n.js"></script>').encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(b)))
@@ -529,6 +561,15 @@ class H(http.server.SimpleHTTPRequestHandler):
 
     def do_POST(self):
         parts = urllib.parse.urlparse(self.path).path.strip("/").split("/")
+        if parts == ["settings"]:                       # {"lang": "en" | "zh"}
+            n = int(self.headers.get("Content-Length", 0))
+            try:
+                obj = json.loads(self.rfile.read(n).decode("utf-8") or "{}") if n else {}
+                if obj.get("lang") in ("en", "zh"):
+                    set_setting("lang", obj["lang"])
+                return self.send_json({"ok": True})
+            except Exception as e:
+                return self.send_json({"ok": False, "error": repr(e)[:160]})
         if len(parts) == 3 and parts[0] == "job" and parts[2] in ("delete", "ui", "reanalyze"):
             jid = parts[1]
             wd = os.path.join(JOBS, jid)

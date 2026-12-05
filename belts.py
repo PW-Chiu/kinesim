@@ -21,7 +21,7 @@ import re
 import collections
 import numpy as np
 
-BELT = re.compile(r"belt|皮帶|皮带|同步带|同步帶|timing\s*belt", re.I)
+BELT = re.compile(r"belt(?!.*(?:lock|clamp|holder|tension|grip|anchor|guard|cover|bracket|mount|tooth|teeth))|皮帶|皮带|同步带|同步帶|timing\s*belt", re.I)
 
 
 def _plane(P):
@@ -103,7 +103,16 @@ def detect(L, A, joints, log=print):
         if len(T) < 20:
             continue
         rng = np.random.default_rng(0)
-        P = T.reshape(-1, 3)
+        # the corners alone leave long straight spans empty (one long triangle from pulley to pulley):
+        # fill every triangle with points about 0.5 mm apart
+        area = np.linalg.norm(np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]), axis=1) / 2
+        k = np.minimum(np.ceil(area / 0.25).astype(int), 4000)
+        k = np.maximum((k * min(1.0, 250000.0 / max(k.sum(), 1))).astype(int), 0)
+        idx = np.repeat(np.arange(len(T)), k)
+        s_ = np.sqrt(rng.random(len(idx)))
+        r2 = rng.random(len(idx))
+        w = np.stack([1 - s_, s_ * (1 - r2), s_ * r2], 1)
+        P = np.vstack([T.reshape(-1, 3), np.einsum("ij,ijk->ik", w, T[idx])])
         if len(P) > 300000:
             P = P[rng.choice(len(P), 300000, replace=False)]
         o, e1, e2, nrm, s = _plane(P)
@@ -120,8 +129,8 @@ def detect(L, A, joints, log=print):
         # where the belt touches other parts: points of the belt within 1.2 mm of them
         junc = []
         for k in touch[b]:
-            if k >= N or gid.get(k) is None:
-                continue
+            if k >= N or gid.get(k) is None or BELT.search(str(L.names[k])):
+                continue                          # (another belt drawn over this one holds nothing)
             V = L.world_tris(k)
             V = np.vstack([V.reshape(-1, 3), V.mean(1)])
             d, _ = tree3.query(V, distance_upper_bound=1.2)

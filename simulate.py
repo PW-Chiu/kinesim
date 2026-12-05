@@ -1,8 +1,9 @@
 """Kinematic sweep of one joint inside a mechanism (loops allowed) + interference check."""
 import os
+import time
 import re
 import numpy as np
-from mechanism import StaticSet, joint_rows, joint_residual, mobility, apply_twist, collide_grid, subdivide
+from mechanism import StaticSet, joint_rows, joint_residual, mobility, apply_twist, collide_grid, subdivide, block_lstsq
 
 
 def crossing_depth(TA, TB):
@@ -193,7 +194,8 @@ class Sweeper:
             Am, r = constraint_matrix(self.js, self.groups, self.ground, poses)
             if np.abs(r).max() < 1e-7:
                 break
-            dx = -np.linalg.lstsq(Am, r, rcond=None)[0]
+            gk = 6 * self.idx[self.ground]                  # the ground stays put; chains solved apart
+            dx = -block_lstsq(Am, r, range(gk, gk + 6))
             # a correction moves things about as far as they are off; much more means it went along a
             # direction the joints hardly fix (bed + three screws): cap it
             d6 = dx.reshape(-1, 6)
@@ -345,6 +347,62 @@ class Sweeper:
         x = np.zeros(6 * len(self.groups))                 # (callers of step() do not use the twist)
         return new, x
 
+    def _wmax(self, x):
+        """fastest turning rate that integration has to follow in small pieces.  A body that only spins on an
+        axis line fixed in the machine (a lead screw in its bearings, a pulley, a motor shaft, and whatever
+        turns on the same line as one of those) moves exactly with its constant twist however far it turns:
+        it does not count.  Neither does a body tied in by belt alone (no joint to keep on a guide).  A belt
+        drawn over a wrong radius can make a small pulley turn 36 rad per mm of bed travel; counting it split
+        each 2 mm step into 400 pieces (a 30 min sweep)."""
+        X = x.reshape(-1, 6)
+        jn = self.__dict__.get("_jn")
+        if jn is None or self.__dict__.get("_jn_key") is not self.js:
+            jn = {}
+            for j in self.js:
+                if j["kind"] in ("R", "C", "H"):
+                    jn.setdefault(j["g1"], []).append(j)
+                    jn.setdefault(j["g2"], []).append(j)
+            self._jn, self._jn_key = jn, self.js
+        tied = {g for j in self.js for g in (j["g1"], j["g2"])}
+        sc = max(1.0, float(np.abs(X).max()))
+        still = lambda g: g == self.ground or g not in self.idx or np.abs(X[self.idx[g]]).max() <= 1e-9 * sc
+
+        def line(g):                                   # axis line of a zero-pitch rotation, else None
+            w, v = X[self.idx[g], :3], X[self.idx[g], 3:]
+            wn = float(np.linalg.norm(w))
+            if wn < 1e-12 or abs(w @ v) > 1e-6 * wn * max(1.0, float(np.linalg.norm(v))):
+                return None
+            return w / wn, np.cross(w, v) / wn ** 2
+
+        def on_line(L_, j):                            # the joint's axis is that line
+            d = np.asarray(j["d"], float)
+            d = d / (np.linalg.norm(d) or 1.0)
+            if np.linalg.norm(np.cross(L_[0], d)) > 1e-3:
+                return False
+            q = np.asarray(j["p"], float) - L_[1]
+            return float(np.linalg.norm(q - (q @ L_[0]) * L_[0])) < 1.0
+
+        lines = {g: line(g) for g in self.idx if not still(g)}
+        fixed = set()
+        grow = True
+        while grow:                                    # spread from bodies turning on a still body
+            grow = False
+            for g, L_ in lines.items():
+                if g in fixed or L_ is None:
+                    continue
+                for j in jn.get(g, ()):
+                    o = j["g2"] if j["g1"] == g else j["g1"]
+                    if (still(o) or (o in fixed and on_line(lines[o], j))) and on_line(L_, j):
+                        fixed.add(g)
+                        grow = True
+                        break
+        best = 0.0
+        for g in lines:
+            if g in fixed or g not in tied:
+                continue
+            best = max(best, float(np.linalg.norm(X[self.idx[g], :3])))
+        return best
+
     def step(self, poses, ds):
         if getattr(self, "_tree", None) is not None:
             return self._tree_step(poses, ds)
@@ -353,7 +411,7 @@ class Sweeper:
             return None
         # a lead screw turns a lot per mm of travel (8 mm lead: 5 mm is 225 deg): integrate in pieces of
         # at most ~10 deg of the fastest turning body so the bodies stay on their guides
-        wmax = float(np.abs(x.reshape(-1, 6)[:, :3]).max()) * abs(ds)
+        wmax = self._wmax(x) * abs(ds)
         if wmax > 0.18 and not getattr(self, "_substep", False):
             n_ = int(np.ceil(wmax / 0.18))
             self._substep = True
@@ -669,34 +727,46 @@ class Sweeper:
                 sset_use, sT_use, sI_use, sF_use, smap, mnear = got_near
         if not record and mnear is None and os.environ.get("KINESIM_OLD_INTERF") != "1":
             return self._interference_merged(poses, groups, pins, nS)
-        cur = {}
+        cur, cmn, cmx = {}, {}, {}
         for g in groups:
             R, t = poses[g]
             T, I, F = self.geo[g]
-            cur[g] = (T @ R.T + t, I, F)
+            W = T @ R.T + t
+            cur[g] = (W, I, F)
+            cmn[g], cmx[g] = (W.min(1), W.max(1)) if len(W) else (np.zeros((0, 3)), np.zeros((0, 3)))
+        # all moving triangles in one list, bounds made once: each body is tested against the bodies after it,
+        # which were stacked (and their bounds recomputed) once per body before (72 bodies: 72 times)
+        _cat = (lambda xs: np.concatenate(xs) if xs else np.zeros(0))
+        Wall = np.concatenate([cur[g][0] for g in groups]) if groups else np.zeros((0, 3, 3))
+        Iall, Fall = _cat([cur[g][1] for g in groups]), _cat([cur[g][2] for g in groups])
+        MNall = np.concatenate([cmn[g] for g in groups]) if groups else np.zeros((0, 3))
+        MXall = np.concatenate([cmx[g] for g in groups]) if groups else np.zeros((0, 3))
+        gsz = np.array([len(cur[g][0]) for g in groups], dtype=np.int64)
+        gend = np.cumsum(gsz)
         for k, g in enumerate(groups):
             A_, IA, FA = cur[g]
             # two moving bodies that have moved exactly alike (a gantry: beam, carriages and toolhead all
             # slide together) are still where they were against each other: nothing new can collide
             # between them, and their touching faces would make the check very slow
             R0, t0 = poses[g]
-            others, omap, pos_ = [], [], 0
-            for h in groups[k + 1:]:
-                n_h = len(cur[h][0])
-                # (alike within what the step-by-step solution drifts over a long travel: 0.05 mm)
-                if record or not (np.abs(poses[h][0] - R0).max() < 1e-4 and np.abs(poses[h][1] - t0).max() < 0.05):
-                    others.append(cur[h])
-                    omap.append(np.arange(pos_, pos_ + n_h))
-                pos_ += n_h
-            # index of each kept triangle in the full list of the other bodies (what init_excl was made with)
-            omap = np.concatenate(omap) if omap else np.zeros(0, np.int64)
+            # (alike within what the step-by-step solution drifts over a long travel: 0.05 mm)
+            keep_h = np.array([record or not (np.abs(poses[h][0] - R0).max() < 1e-4 and np.abs(poses[h][1] - t0).max() < 0.05)
+                               for h in groups[k + 1:]], dtype=bool)
+            s0 = int(gend[k])
             ie = getattr(self, "init_excl", {}).get(g)
-            parts = [(sset_use, sT_use, sI_use, sF_use, 0)]
-            if others:
-                parts.append((np.vstack([o[0] for o in others]), None, np.concatenate([o[1] for o in others]),
-                              np.concatenate([o[2] for o in others]), nS))
+            parts = [(sset_use, sT_use, sI_use, sF_use, 0, None)]
+            # index of each kept triangle in the full list of the other bodies (what init_excl was made with)
+            if keep_h.all():
+                omap = np.arange(len(Wall) - s0)
+                if len(omap):
+                    parts.append((Wall[s0:], None, Iall[s0:], Fall[s0:], nS, (MNall[s0:], MXall[s0:])))
+            else:
+                rm = np.repeat(keep_h, gsz[k + 1:])
+                omap = np.nonzero(rm)[0]
+                if len(omap):
+                    parts.append((Wall[s0:][rm], None, Iall[s0:][rm], Fall[s0:][rm], nS, (MNall[s0:][rm], MXall[s0:][rm])))
             got_a, got_b = [], []
-            for Bset, Bt, IB, FB, off in parts:
+            for Bset, Bt, IB, FB, off, bbx in parts:
                 if Bt is None:
                     Bt = Bset
                 if len(Bt) == 0:
@@ -704,6 +774,7 @@ class Sweeper:
                 # against the static parts only the moving triangles that are near any of them take part
                 amap = mnear.get(g) if (mnear is not None and off == 0) else None
                 A_, IA, FA = (cur[g][0][amap], cur[g][1][amap], cur[g][2][amap]) if amap is not None else cur[g]
+                abx = (cmn[g][amap], cmx[g][amap]) if amap is not None else (cmn[g], cmx[g])
                 if len(A_) == 0:
                     continue
 
@@ -717,7 +788,7 @@ class Sweeper:
 
                 # touching faces are not interference: filter before the early exit decides
                 acc = None if record else (lambda a, b, Bt=Bt, A_=A_: penetrating(A_[a], Bt[b]))
-                a, b = collide_grid(A_, Bset, excl=excl, first=not record, accept=acc)
+                a, b = collide_grid(A_, Bset, excl=excl, first=not record, accept=acc, abox=abx, bbox=bbx)
                 if len(a):
                     if amap is not None:
                         a = amap[a]                       # back to this body's full triangle list
@@ -1129,7 +1200,8 @@ class Sweeper:
         sk, sd = [], []
         pj = {}
         for jj in self.js:
-            if jj["kind"] == "P" and "cylinder" not in jj.get("label", ""):
+            # (a cylindrical fit slides too: a linear bearing on its rod, the rod clamped in the frame)
+            if jj["kind"] in ("P", "C") and "cylinder" not in jj.get("label", ""):
                 pj.setdefault(frozenset((jj["g1"], jj["g2"])), jj)
         if pj:
             gid = self.__dict__.get("_gid_of")
@@ -1352,7 +1424,13 @@ class Sweeper:
             poses = dict(poses0)
             s, res, rel, pick = 0.0, None, None, None
             snap_dir = self._snapshot()
+            t_end = time.time() + float(os.environ.get("KINESIM_SWEEP_BUDGET", "300"))
             while abs(s) < smax - 1e-9:
+                if time.time() > t_end:
+                    # a sweep that would take very long (a huge mechanism, a motion that needs tiny steps):
+                    # stop here and say how far it got, instead of holding up the whole job
+                    res = {"limit": s, "reason": "timeout", "pose": poses}
+                    break
                 ds = min(step, smax - abs(s)) * sgn
                 r = self.step(poses, np.radians(ds) if self.j["kind"] == "R" else ds)
                 if r is None:

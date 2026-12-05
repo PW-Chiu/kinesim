@@ -9,9 +9,20 @@
   var KEY = "kinesim_lang";
   var lang = "en";
   try { lang = localStorage.getItem(KEY) || "en"; } catch (e) {}
+  if (window.KS_LANG === "en" || window.KS_LANG === "zh") lang = window.KS_LANG;   // saved by the app (survives restarts)
   var KS = { lang: lang, en: lang === "en" };
-  KS.set = function (l) { try { localStorage.setItem(KEY, l); } catch (e) {} KS.lang = l; KS.en = l === "en"; };
-  KS.toggle = function () { KS.set(KS.en ? "zh" : "en"); location.reload(); };
+  // remember the choice: in the browser, and in the app's settings file (the desktop window gets a new
+  // address every start, so the browser's storage alone is forgotten); a shared preview has no app: ignored
+  KS.set = function (l) {
+    try { localStorage.setItem(KEY, l); } catch (e) {}
+    KS.lang = l; KS.en = l === "en";
+    try { return fetch("/settings", {method: "POST", body: JSON.stringify({lang: l}), keepalive: true}).catch(function () {}); }
+    catch (e) { return Promise.resolve(); }
+  };
+  KS.toggle = function () {
+    var p = KS.set(KS.en ? "zh" : "en"), go = function () { location.reload(); };
+    if (p && p.then) { p.then(go, go); setTimeout(go, 800); } else go();
+  };
   KS.L = function (zh, en) { return KS.en ? en : zh; };
 
   var N = "([-+]?\\d+(?:\\.\\d+)?)";
@@ -168,5 +179,18 @@
     });
     document.documentElement.lang = "en";
   };
+  // the version, small in the bottom-right corner (only inside the app, which tells the page)
+  if (window.KS_VER) {
+    var addVer = function () {
+      if (document.getElementById("ks-ver")) return;
+      var d = document.createElement("div");
+      d.id = "ks-ver"; d.textContent = "KineSim v" + window.KS_VER;
+      d.title = "GitHub release v" + window.KS_VER;
+      d.style.cssText = "position:fixed;right:8px;bottom:4px;font:11px/1.4 -apple-system,'Segoe UI',sans-serif;color:#9ca3af;" +
+        "z-index:60;pointer-events:none;user-select:none;background:rgba(255,255,255,.85);padding:0 6px;border-radius:4px";
+      document.body.appendChild(d);
+    };
+    if (document.body) addVer(); else document.addEventListener("DOMContentLoaded", addVer);
+  }
   window.KS = KS;
 })();

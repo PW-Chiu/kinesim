@@ -105,6 +105,42 @@ class Plane(Surface):
         return ext / 8, ext / 8
 
 
+MIN_BSPLINE_STEP = 0.25      # mm
+EDGE_TOL = 0.01              # mm: a curved edge keeps only the points needed to stay this close to the curve
+
+
+def _simplify(P, tol):
+    """Douglas-Peucker: the fewest points of polyline P (n,3) that stay within tol of it (ends kept).
+    B-spline edges came as 24..160 samples whatever their length: a 0.1 mm edge of a resistor had 24, and
+    the faces around it were cut to match (12 000 triangles for a 1.2 mm SMD part, 83 of them)."""
+    n = len(P)
+    if n <= 2 or tol <= 0:
+        return P
+    keep = np.zeros(n, bool)
+    keep[0] = keep[-1] = True
+    stack = [(0, n - 1)]
+    while stack:
+        i, j = stack.pop()
+        if j - i < 2:
+            continue
+        a, b = P[i], P[j]
+        e = b - a
+        L2 = float(e @ e)
+        Q = P[i + 1:j] - a
+        if L2 > 1e-30:
+            t = np.clip(Q @ e / L2, 0.0, 1.0)
+            d = np.linalg.norm(Q - t[:, None] * e, axis=1)
+        else:
+            d = np.linalg.norm(Q, axis=1)
+        k = int(np.argmax(d))
+        if d[k] > tol:
+            m = i + 1 + k
+            keep[m] = True
+            stack.append((i, m))
+            stack.append((m, j))
+    return P[keep]
+
+
 def _nseg(r):
     return int(np.clip(np.ceil(np.sqrt(max(r, 1e-6)) * 6), 16, 96))
 
@@ -293,7 +329,10 @@ class BSplineSurf(Surface):
         lu = np.linalg.norm(np.diff(g, axis=0), axis=2).sum(0).max() / self.period_u
         lv = np.linalg.norm(np.diff(g, axis=1), axis=2).sum(1).max() / self.period_v
         ext = max(np.ptp(uv[:, 0]) * lu, np.ptp(uv[:, 1]) * lv, 1e-6)
-        target = ext / 20
+        # 20 steps across the face, but none under 0.25 mm: the knurl of a 3.6 mm heat insert is 578
+        # tiny B-spline faces, and 20x20 each made 220 000 triangles of 0.01 mm (5 of the 8 million
+        # static triangles of a printer, every collision check crawled through them)
+        target = max(ext / 20, min(MIN_BSPLINE_STEP, ext / 2))
         return target / max(lu, 1e-12), target / max(lv, 1e-12)
 
 
@@ -578,6 +617,7 @@ class BrepMesher:
                 else:
                     P = np.vstack([Q[i1:], Q[1:i2 + 1]])
                 P = np.vstack([p1, P[1:-1], p2]) if len(P) >= 2 else np.array([p1, p2])
+                P = _simplify(P, EDGE_TOL)
             except Exception:
                 P = np.array([p1, p2])
         self.edge_cache[ec] = P

@@ -11,6 +11,22 @@ FASTENER = re.compile(r"螺丝|螺絲|螺栓|螺钉|螺釘|螺母|螺帽|挡圈|
                       # ISO / McMaster style fastener names: M3x8 SHCS, BHCS, FHCS, washers, heat-set inserts
                       r"\b(?:S?BHCS|FHCS|SHCS|SHSS|BHS|HHCS)|[Ww]asher|\b[Bb]olt|\bDIN[\s_-]?\d{3,4}|\bISO[\s_-]?\d{4,5}|"
                       r"[Hh]eat[\s_-]?[Ss]et|\bM\d+(?:\.\d+)?\s?[xX×]\s?\d+(?:\.\d+)?\b")
+# the nut of a lead screw (T8/8_nut, Tr8x2 nut, lead screw nut, ball nut, 丝杆螺母) drives the motion: as a
+# fastener it welded screw, nut and bed into one body and the printer's Z screw never turned
+LEAD_NUT = re.compile(r"(?<![A-Za-z0-9])T[Rr]?\d+(?:\s*[/xX×*]\s*\d+)?[\s_-]*(?:brass[\s_-]*)?nut|lead[\s_-]*(?:screw[\s_-]*)?nut|"
+                      r"(?<![A-Za-z0-9])ball[\s_-]*(?:screw[\s_-]*)?nut|(?<![A-Za-z0-9])SFU\d|丝杆螺母|絲桿螺帽|絲桿螺母|丝杠螺母|絲槓螺帽|滚珠螺母|滾珠螺帽", re.I)
+
+
+class _NotLeadNut:
+    """FASTENER.search, except for the nut of a lead screw"""
+    def __init__(self, rx):
+        self.rx = rx
+
+    def search(self, t, *a):
+        return None if LEAD_NUT.search(t) else self.rx.search(t, *a)
+
+
+FASTENER = _NotLeadNut(FASTENER)
 BEARING = re.compile(r"轴承_|軸承_|深沟球轴承|BBD\d")
 
 
@@ -114,16 +130,73 @@ def joint_residual(j, poses):
     return np.array(res)
 
 
-def _svd(M):
+def _svd(M, want_u=True):
     """full SVD; LAPACK's fast divide-and-conquer driver now and then fails to converge on these
     (nearly rank-deficient) matrices, the slower QR driver does not"""
     if not np.isfinite(M).all():
         raise np.linalg.LinAlgError("non-finite matrix")
+    # want_u=False: all of V is wanted, not all of U: with more rows than unknowns (the usual case, 5 rows
+    # a joint) the reduced SVD already has the whole V and skips a rows x rows U (3900 x 3900 on a printer)
+    full = want_u or M.shape[0] < M.shape[1]
     try:
-        return np.linalg.svd(M, full_matrices=True)
+        return np.linalg.svd(M, full_matrices=full)
     except np.linalg.LinAlgError:
         import scipy.linalg
-        return scipy.linalg.svd(M, full_matrices=True, lapack_driver="gesvd")
+        return scipy.linalg.svd(M, full_matrices=full, lapack_driver="gesvd")
+
+
+_SVD_CACHE = {}
+_SVD_BYTES = [0]
+
+
+def _svd_cached(M):
+    """_svd(M, want_u=False), remembered by the exact bytes of M.  In a sweep only the chain being driven
+    moves; the other chains of the machine give the very same block at every step (a printer: 40 blocks
+    per solve, one of them changing)."""
+    import hashlib
+    key = (M.shape, hashlib.blake2b(np.ascontiguousarray(M).view(np.uint8), digest_size=20).digest())
+    hit = _SVD_CACHE.get(key)
+    if hit is not None:
+        return hit
+    got = _svd(M, want_u=False)
+    nb = got[1].nbytes + got[2].nbytes
+    if _SVD_BYTES[0] + nb > 150e6:                        # keep it under ~150 MB a worker
+        _SVD_CACHE.clear()
+        _SVD_BYTES[0] = 0
+    _SVD_CACHE[key] = (None, got[1], got[2])
+    _SVD_BYTES[0] += nb
+    return _SVD_CACHE[key]
+
+
+def block_lstsq(M, r, fixed):
+    """Least-squares (minimum norm) solution of M x = r with the unknowns `fixed` held at 0 (the ground),
+    solved block by block: with the ground held, chains hanging off it separately share no rows, so one
+    small solve each instead of one dense solve over the whole machine (2700 unknowns: 1.3 s each)."""
+    from scipy.sparse import csr_matrix, bmat
+    from scipy.sparse.csgraph import connected_components
+    n = M.shape[1]
+    keep = np.ones(n, bool)
+    keep[np.asarray(fixed, dtype=np.int64)] = False
+    cols = np.nonzero(keep)[0]
+    S = M[:, cols]
+    nz = S != 0
+    rows = np.nonzero(nz.any(1))[0]
+    S, rr, nz = S[rows], r[rows], nz[rows]
+    x = np.zeros(n)
+    if not len(rows):
+        return x
+    B = csr_matrix(nz)
+    _, lab = connected_components(bmat([[None, B], [B.T, None]]), directed=False)
+    rl, cl = lab[:len(rows)], lab[len(rows):]
+    order_r, order_c = np.argsort(rl, kind="stable"), np.argsort(cl, kind="stable")
+    ur, sr = np.unique(rl[order_r], return_index=True)
+    uc, scc = np.unique(cl[order_c], return_index=True)
+    rg = dict(zip(ur, np.split(order_r, sr[1:])))
+    for c, ci in zip(uc, np.split(order_c, scc[1:])):
+        ri = rg.get(c)
+        if ri is not None:
+            x[cols[ci]] = np.linalg.lstsq(S[np.ix_(ri, ci)], rr[ri], rcond=None)[0]
+    return x
 
 
 def mobility(joints, groups, ground, poses, Lsc, belts=None):
@@ -131,23 +204,63 @@ def mobility(joints, groups, ground, poses, Lsc, belts=None):
     belts: belt-drive constraint chains (belts.py) coupling the bodies the belts run over."""
     idx = {g: k for k, g in enumerate(groups)}
     n = len(groups)
-    rows = []
-    for j in joints:
-        r = joint_rows(j, poses)
-        full = np.zeros((len(r), 6 * n))
-        a, b = idx[j["g1"]], idx[j["g2"]]
-        full[:, 6 * a:6 * a + 6] += r[:, :6]
-        full[:, 6 * b:6 * b + 6] += r[:, 6:]
-        rows.append(full)
-    gi = idx[ground]
-    G = np.zeros((6, 6 * n))
-    G[:, 6 * gi:6 * gi + 6] = np.eye(6)
-    A = np.vstack(rows + [G])
     scale = np.tile(np.r_[np.full(3, Lsc), np.ones(3)], n)          # unknowns [w*L, v]
-    As = A / scale[None]
-    _, S, Vt = _svd(As)
-    S = np.concatenate([S, np.zeros(Vt.shape[0] - len(S))])
-    null = Vt[S < 1e-7 * S[0]] / scale[None]
+    # With the ground fixed, the bodies hanging off it in separate chains (found by following the joints
+    # without passing through the ground) cannot affect each other: the constraint matrix is block-diagonal
+    # and its null space is the sum of the blocks' null spaces.  One SVD per block instead of one over the
+    # whole machine (a 450-body printer: 2700 unknowns, ~30 s per solve; its largest chain has 1240, ~2.5 s).
+    # Same space, same tolerance (relative to the largest singular value of the whole matrix).
+    par = list(range(n))
+
+    def root(x):
+        while par[x] != x:
+            par[x] = par[par[x]]
+            x = par[x]
+        return x
+    gi = idx[ground]
+    for j in joints:
+        a, b = idx[j["g1"]], idx[j["g2"]]
+        if a != gi and b != gi:
+            par[root(a)] = root(b)
+    comp = {}
+    for k in range(n):
+        if k != gi:
+            comp.setdefault(root(k), []).append(k)
+    jrows = {}
+    for j in joints:
+        a, b = idx[j["g1"]], idx[j["g2"]]
+        if a == gi and b == gi:
+            continue
+        jrows.setdefault(root(b if a == gi else a), []).append((joint_rows(j, poses), a, b))
+    parts, smax = [], 1.0                                # (the ground's own rows have singular values 1, 1/Lsc)
+    for c, ks in comp.items():
+        loc = {k: q for q, k in enumerate(ks)}
+        m_ = 6 * len(ks)
+        blk = []
+        for r, a, b in jrows.get(c, []):
+            full = np.zeros((len(r), m_))
+            if a != gi:
+                full[:, 6 * loc[a]:6 * loc[a] + 6] += r[:, :6]
+            if b != gi:
+                full[:, 6 * loc[b]:6 * loc[b] + 6] += r[:, 6:]
+            blk.append(full)
+        sc = scale[np.concatenate([np.arange(6 * k, 6 * k + 6) for k in ks])]
+        if blk:
+            _, S, Vt = _svd_cached(np.vstack(blk) / sc[None])
+            S = np.concatenate([S, np.zeros(Vt.shape[0] - len(S))])
+        else:                                            # a body joined to nothing: free in all 6 directions
+            S, Vt = np.zeros(m_), np.eye(m_)
+        smax = max(smax, float(S.max()) if len(S) else 0.0)
+        parts.append((ks, S, Vt, sc))
+    blocks = []
+    for ks, S, Vt, sc in parts:
+        nb = Vt[S < 1e-7 * smax] / sc[None]
+        if len(nb):
+            full = np.zeros((len(nb), 6 * n))
+            for q, k in enumerate(ks):
+                full[:, 6 * k:6 * k + 6] = nb[:, 6 * q:6 * q + 6]
+            blocks.append(full)
+    null = np.vstack(blocks) if blocks else np.zeros((0, 6 * n))
     if belts and len(null):
         # belt drives: their rows come from the belt as drawn (tangent points read off the mesh), so two
         # spans that should say the same thing differ a little.  They are applied on the joints' motions
@@ -266,7 +379,7 @@ def grid_of(T, sel, cell):
     return i, u, st, c
 
 
-def _cell_pairs(A, B, sa, sb, cell, lim=4000, depth=0, bgrid=None):
+def _cell_pairs(A, B, sa, sb, cell, lim=4000, depth=0, bgrid=None, box=None):
     """Yield candidate (a, b) index chunks. Crowded cells are refined recursively (adaptive grid)."""
     if depth > 0:
         # refining below the triangle size only multiplies big triangles into many cells: stop and pair directly
@@ -274,6 +387,22 @@ def _cell_pairs(A, B, sa, sb, cell, lim=4000, depth=0, bgrid=None):
         if ext > 4 * cell:
             CH = 2_000_000
             rows = max(1, CH // max(len(sb), 1))
+            if box is not None:
+                # only the pairs whose boxes overlap: a long thin triangle (a 350 mm rod) against a finely
+                # meshed part gave tens of millions of pairs here, each then looked up one by one in the
+                # bounds of millions of static triangles.  Same test, done on contiguous rows.
+                Amn, Amx, Bmn, Bmx = box
+                bmn, bmx = Bmn[sb], Bmx[sb]
+                for r0 in range(0, len(sa), rows):
+                    aa = sa[r0:r0 + rows]
+                    amn, amx = Amn[aa], Amx[aa]
+                    m = (amn[:, 0, None] <= bmx[None, :, 0]) & (amx[:, 0, None] >= bmn[None, :, 0])
+                    for d in (1, 2):
+                        m &= (amn[:, d, None] <= bmx[None, :, d]) & (amx[:, d, None] >= bmn[None, :, d])
+                    i, j = np.nonzero(m)
+                    if len(i):
+                        yield aa[i], sb[j]
+                return
             for r0 in range(0, len(sa), rows):
                 aa = sa[r0:r0 + rows]
                 yield np.repeat(aa, len(sb)), np.tile(sb, len(aa))
@@ -306,7 +435,7 @@ def _cell_pairs(A, B, sa, sb, cell, lim=4000, depth=0, bgrid=None):
     for c in np.nonzero(~small)[0]:
         a0, na = st_a[xa[c]], na_[c]
         b0, nb = st_b[xb[c]], nb_[c]
-        yield from _cell_pairs(A, B, ia[a0:a0 + na], ib[b0:b0 + nb], cell / 4.0, lim, depth + 1)
+        yield from _cell_pairs(A, B, ia[a0:a0 + na], ib[b0:b0 + nb], cell / 4.0, lim, depth + 1, box=box)
 
 
 grid_hook = None          # set by gpu.install(): (A, StaticSet) -> crossing pairs
@@ -351,13 +480,19 @@ def collide_grid(A, B, cell=CELL, excl=None, first=True, batch=1_500_000, accept
             return np.zeros(0, int), np.zeros(0, int)
     if len(sa) == 0:
         return np.zeros(0, int), np.zeros(0, int)
+    out_a, out_b = [], []
     if stat is not None and grid_hook is not None and len(sa) >= GRID_MIN and stat.cell == cell:
-        # GPU: broad phase and exact test together; exclusions and the touching-face filter stay on the CPU
-        got = grid_hook(A[sa] if len(sa) < len(A) else A, stat)
+        # GPU: broad phase and exact test together; exclusions and the touching-face filter stay on the CPU.
+        # One GPU thread walks all cells of its triangle: a long thin one (the facets of a 350 mm rod) would
+        # keep the whole launch waiting, and the kernel looks at no more than 7 cells a side.  Those few go
+        # to the CPU grid below, which refines them properly.
+        long_ = (Amax[sa] - Amin[sa]).max(1) > cell
+        sg = sa[~long_]
+        got = grid_hook(A[sg] if len(sg) < len(A) else A, stat) if len(sg) >= GRID_MIN else None
         if got is not None:
             a, b = got
             if len(a):
-                k = np.unique(sa[a].astype(np.int64) * (len(B) + 1) + b)
+                k = np.unique(sg[a].astype(np.int64) * (len(B) + 1) + b)
                 a, b = k // (len(B) + 1), k % (len(B) + 1)
                 if excl is not None:
                     k = ~excl(a, b)
@@ -365,9 +500,13 @@ def collide_grid(A, B, cell=CELL, excl=None, first=True, batch=1_500_000, accept
                 if accept is not None and len(a):
                     k = accept(a, b)
                     a, b = a[k], b[k]
-            return a.astype(int), b.astype(int)
-    out_a, out_b = [], []
-    for a, b in _cell_pairs(A, B, sa, sb, cell, bgrid=bgrid):
+            sa = sa[long_]
+            if (len(a) and first) or not len(sa):
+                return a.astype(int), b.astype(int)
+            if len(a):
+                out_a.append(a.astype(int))
+                out_b.append(b.astype(int))
+    for a, b in _cell_pairs(A, B, sa, sb, cell, bgrid=bgrid, box=(Amin, Amax, Bmin, Bmax)):
         ov = np.all((Amin[a] <= Bmax[b]) & (Amax[a] >= Bmin[b]), 1)
         a, b = a[ov], b[ov]
         if len(a):          # the same pair can be met in several cells

@@ -39,7 +39,16 @@ def main():
     webview.create_window("KineSim", f"http://127.0.0.1:{port}/", width=1440, height=900,
                           min_size=(900, 600), text_select=True)
     webview.start()
-    srv.shutdown()
+    # the window is closed: stop everything, including an analysis still running in worker processes
+    # (they used to go on in the background and slow down the next start)
+    try:
+        srv.shutdown()
+        for p in multiprocessing.active_children():
+            p.terminate()
+        for p in multiprocessing.active_children():
+            p.join(2)
+    finally:
+        os._exit(0)
 
 
 if __name__ == "__main__":

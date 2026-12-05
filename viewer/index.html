@@ -41,7 +41,7 @@
   .tb:disabled { opacity:.45; cursor:not-allowed; }
   #gl.can-grab { cursor:grab; } #gl.grabbing { cursor:grabbing; }
   #side, #detail { width:300px; max-width:34vw; background:var(--panel); display:flex; flex-direction:column; min-height:0; }
-  #side { border-right:1px solid var(--line); } #detail { width:280px; border-left:1px solid var(--line); overflow:auto; padding-bottom:12px; }
+  #side { border-right:1px solid var(--line); } #detail { width:280px; border-left:1px solid var(--line); overflow:auto; padding-bottom:26px; }
   .phead { display:flex; align-items:center; justify-content:space-between; padding:10px 12px 6px 16px; font-size:15px; }
   .pcol { border:0; background:#eef0f3; border-radius:6px; padding:2px 8px; cursor:pointer; font-size:14px; }
   .popen { position:absolute; top:12px; z-index:7; display:none; border:1px solid var(--line); background:#fff; padding:6px 10px; cursor:pointer; font:inherit; font-size:12.5px; box-shadow:0 2px 8px rgba(0,0,0,.1); }
@@ -456,9 +456,11 @@ function placeMarkers() {
   const box = document.getElementById("markers");
   if (!mkEls.length) for (const m of D.markers) { const e = document.createElement("div"); e.className = "mk";
     e.style.background = m.color; e.title = `${m.status_text}${TT("：", ": ")}${m.parts}` + (m.powered === false ? TT("（手動）", " (manual)") : "");
+    // nothing drives it (a door, a lid, a hand slide): a ring with a hand, so what can be pushed is seen at a glance
+    if (m.powered === false && !(m.kind === "R" && m.status === "free")) { e.classList.add("passive"); e.style.borderColor = m.color; e.textContent = "✋"; }
     e.onclick = () => openLive(m, false); box.appendChild(e); mkEls.push(e); }
   D.markers.forEach((m, i) => { const e = mkEls[i], p = main.project(m.pos);
-    if (!p || !shown.has(m.status) || (mkMode === 0 && m.status === "free" && live !== m)) { e.style.display = "none"; return; }
+    if (!p || !shown.has(m.status) || (mkMode === 0 && m.status === "free" && live !== m && !(m.powered === false && m.kind !== "R"))) { e.style.display = "none"; return; }
     e.style.display = ""; e.style.left = p[0] + "px"; e.style.top = p[1] + "px";
     e.style.zIndex = m.status === "interference" ? 3 : m.status === "free" ? 1 : 2; });
 }
@@ -668,13 +670,14 @@ document.getElementById("livereset").onclick = () => { if (!live) return; held.d
 let fixOn = new Set(), fixHot = new Set();          // parts of ticked / pointed-at screw candidates (correction panel)
 function mainItems() {
   if (live && !pickMode && !linePlay && !sim) return liveItems();
-  if (!pickMode && !linePlay && !sim && (fixOn.size || fixHot.size))
-    return D.instances.map(I => ({rep:I.rep, m:I.M, col: fixHot.has(I.id) ? HOTCOL : fixOn.has(I.id) ? PICKCOL : GRAY, a:1}));
-  if (pickMode) return D.instances.map(I => ({rep:I.rep, m:I.M, col: picked.has(I.id) ? PICKCOL : GRAY, a:1}));
-  if (!linePlay && !sim) { const hm = heldMap(null), C = D._center || (D._center = scl(add(D.bbox[0], D.bbox[1]), 0.5)), k = explode * 0.9;
+  if (!linePlay && !sim) {                           // static view (also while picking / correcting): explode applies everywhere
+    const hm = heldMap(null), C = D._center || (D._center = scl(add(D.bbox[0], D.bbox[1]), 0.5)), k = explode * 0.9;
+    const fix = !pickMode && (fixOn.size || fixHot.size);
     return D.instances.map(I => { let Mx = hm.has(I.id) ? M4.mul(hm.get(I.id), I.M) : I.M;
       if (k > 0) { Mx = new Float32Array(Mx); Mx[12] += (I.c[0]-C[0])*k; Mx[13] += (I.c[1]-C[1])*k; Mx[14] += (I.c[2]-C[2])*k; }
-      return {id:I.id, rep:I.rep, m: Mx, col:GRAY, a:1}; }); }
+      const col = pickMode ? (picked.has(I.id) ? PICKCOL : GRAY)       // a door the user opened stays open: parts behind it can be clicked
+                : fix ? (fixHot.has(I.id) ? HOTCOL : fixOn.has(I.id) ? PICKCOL : GRAY) : GRAY;
+      return {id:I.id, rep:I.rep, m: Mx, col, a:1}; }); }
   if (!lineMap) lineMap = buildLineMap();
   const tf = location.hash.match(/lt=(\d+)/);
   const t = tf ? +tf[1] : lineT, fcache = new Map();
@@ -886,6 +889,9 @@ function conveyorPath() {
       same.p = add(same.p, scl(same.ax, (same.a0 + same.a1) / 2 - dot(same.p, same.ax))); same.span = same.a1 - same.a0; }
     else nodes.push({p, ax, top, ms: [m], a0, a1, span: a1 - a0});
   }
+  // a conveyor roller is long (a drum or pallet rests across it): bearings, idler pulleys and gears of a
+  // machine (a printer's 608 bearings, belt idlers) also turn freely on a level axis, but are a few mm wide
+  for (let k = nodes.length - 1; k >= 0; k--) if (nodes[k].span < 80) nodes.splice(k, 1);
   if (nodes.length < 3) return null;
   const dist = (a, b) => Math.hypot(...sub(a.p, b.p));
   const okPair = (a, b) => { const d = sub(b.p, a.p), L = Math.hypot(...d);
@@ -1106,6 +1112,23 @@ function startSim(type, A, B, H, v, rev, pass2) {
   // rollers that carry it: centre of mass must lie between two rollers under its footprint
   const rollS = []; nodes.forEach((n, i) => { if (n.ms.length) rollS.push(cum[i]); });
   const edge = Math.max(15, half * 0.05);
+  // gravity on the rollers: a rigid flat bottom resting on the roller tops under its footprint.  It lies on
+  // the upper hull of those tops (the line over one roller behind and one ahead of its centre of mass that no
+  // roller pokes above), so from a higher run onto a lower one it tips over the last high roller and drops;
+  // a sagging or uneven roller leaves it leaning the way the rollers hold it.  null: not two supports.
+  const rollN = nodes.filter(n => n.ms.length);
+  const onRollers = (s_, off) => { const B = place(atl(s_), s_), o = [B[12], B[13], B[14]], p0 = add(o, off || [0,0,0]);
+    const d = tan(s_), sd = cross(d, up), L = [], R = [];
+    for (const n of rollN) { const r = sub(n.p, p0), a = dot(r, d);
+      if (Math.abs(a) > half - edge || Math.abs(dot(r, sd)) > n.span / 2 + 10 || Math.abs(dot(r, up)) > 300) continue;
+      const q = [a, dot(r, up)]; if (a <= 1) L.push(q); if (a >= -1) R.push(q); }
+    if (!L.length || !R.length) return null;
+    let best = null;
+    for (const l of L) for (const r of R) { const w = r[0] - l[0];
+      const h = w < 2 ? Math.max(l[1], r[1]) : l[1] + (r[1] - l[1]) * (-l[0]) / w, sl = w < 2 ? 0 : (r[1] - l[1]) / w;
+      if (!best || h > best.h + 1e-6) best = {h, sl}; }
+    const sl = Math.max(-0.7, Math.min(0.7, best.sl)), f = norm(add(d, scl(up, sl))), n = cross(sd, f), p = add(o, scl(up, best.h));
+    return new Float32Array([f[0],f[1],f[2],0, n[0],n[1],n[2],0, sd[0],sd[1],sd[2],0, p[0],p[1],p[2],1]); };
   // spacing of the carrying rollers around s (for the "large gap" note)
   const gapAt = s_ => { let b_ = -1e9, a_ = 1e9; for (const r of rollS) { if (r <= s_ && r > b_) b_ = r; if (r > s_ && r < a_) a_ = r; } return [b_, a_]; };
   const unsupported = (s_, W_) => {
@@ -1143,7 +1166,7 @@ function startSim(type, A, B, H, v, rev, pass2) {
       z = W[2]*V[i]+W[6]*V[i+1]+W[10]*V[i+2]+W[14]; const h = x*up[0]+y*up[1]+z*up[2]; if (h < lo) lo = h; } return lo; };
   // gravity while it is on the conveyor: whatever its attitude, its lowest point rests on the roller tops
   const settle = (W, s_) => { const M = W.slice(), dz = dot(at(s_), up) - lowest(M); M[12] += up[0]*dz; M[13] += up[1]*dz; M[14] += up[2]*dz; return M; };
-  sim = {rep, at, atl, cum, len, nodes, st, v, half, pitch: cp.pitch, place, proj, settle, up, H, warn, off: [0,0,0], blockers, unsupported, restsOn, gapAt, gaps: new Set(), alarm: null, stIds, steps: new Map(), note: "", noteT: 0,
+  sim = {rep, at, atl, cum, len, nodes, st, v, half, pitch: cp.pitch, place, proj, settle, onRollers, hb: null, vz: 0, up, H, warn, off: [0,0,0], blockers, unsupported, restsOn, gapAt, gaps: new Set(), alarm: null, stIds, steps: new Map(), note: "", noteT: 0,
          s: half, s0: half, rot: null, W0: place(atl(half), half), W: place(atl(half), half), cur: null, mt: new Map(), ct: new Map(), active: new Set(), lap: 0};
   for (const x of st) { x.done = false; x.t = 0; }
   return null;
@@ -1158,7 +1181,7 @@ function latchPay(m, fr, cur) {                                  // how a statio
   if (p.release != null && s_ > Math.abs(p.release)) { cur.rel = M4.fromPose(p.rpose); return cur.rel; }
   const Bm = M4.fromPose(fr[p.body+1]); return p.pinv ? M4.mul(Bm, M4.fromPose(p.pinv)) : Bm;
 }
-function simRestart(S) { S.alarm = null; S.lap++; S.s = S.half; S.s0 = S.half; S.rot = null; S.gone = 0; S.off = [0,0,0]; S.W0 = S.place(S.atl(S.half), S.half); S.W = S.W0;
+function simRestart(S) { S.alarm = null; S.hb = null; S.vz = 0; S.lap++; S.s = S.half; S.s0 = S.half; S.rot = null; S.gone = 0; S.off = [0,0,0]; S.W0 = S.place(S.atl(S.half), S.half); S.W = S.W0;
   S.mt.clear(); S.ct.clear(); for (const x of S.st) { x.done = false; x.t = 0; } }
 function simStatus() { const S = sim, el = document.getElementById("simstat");
   el.style.background = S.alarm ? "#dc2626" : S.noteT > 0 ? "#f59e0b" : ""; el.style.color = S.alarm || S.noteT > 0 ? "#fff" : "";
@@ -1198,6 +1221,7 @@ function stepSim(dt) {
       S.s = Math.max(0, Math.min(q.s, S.len - S.half)); S.s0 = S.s;
       const d = sub(ctr, S.atl(S.s)); S.off = sub(d, scl(S.up, dot(d, S.up)));
       const tilt = Math.acos(Math.max(-1, Math.min(1, W[4]*S.up[0] + W[5]*S.up[1] + W[6]*S.up[2])));
+      S.hb = null; S.vz = 0;
       if (tilt < 0.6) { S.rot = null; S.W0 = S.place(S.atl(S.s), S.s); }
       else { const M = W.slice(); M[12] -= S.off[0]; M[13] -= S.off[1]; M[14] -= S.off[2]; S.rot = S.settle(M, S.s); S.W0 = S.rot; }
       S.W = S.W0.slice(); S.W[12] += S.off[0]; S.W[13] += S.off[1]; S.W[14] += S.off[2]; }
@@ -1207,7 +1231,14 @@ function stepSim(dt) {
     const nx = S.st.find(x => !x.done);
     if (nx && S.s >= nx.s) { S.s = nx.s; S.cur = nx; nx.t = 0; nx.rel = null; nx.lastPay = null; }
     if (S.rot) { const d = sub(S.atl(S.s), S.atl(S.s0)); const M = S.W0.slice(); M[12] += d[0]; M[13] += d[1]; M[14] += d[2]; S.W = S.settle(M, S.s); }
-    else S.W = S.place(S.atl(S.s), S.s);
+    else {                                                       // on the rollers: resting on their tops, falling when they drop away
+      const G = S.onRollers(S.s, S.off) || S.place(S.atl(S.s), S.s), hb = G[12]*S.up[0] + G[13]*S.up[1] + G[14]*S.up[2];
+      S.W = G;
+      if (S.hb != null && S.hb > hb + 0.5) {                     // support went lower: free fall (9.81 m/s²) until it lands
+        S.vz -= 9810 * dt / 1000; const nh = Math.max(hb, S.hb + S.vz * dt / 1000), dz = nh - hb;
+        if (nh <= hb) S.vz = 0;
+        S.W = G.slice(); S.W[12] += S.up[0]*dz; S.W[13] += S.up[1]*dz; S.W[14] += S.up[2]*dz; S.hb = nh; }
+      else { S.hb = hb; S.vz = 0; } }
     // where the station set it down, across the rollers, it stays: rollers carry it straight on
     if (Math.hypot(...S.off) > 0.01) { S.W = S.W.slice(); S.W[12] += S.off[0]; S.W[13] += S.off[1]; S.W[14] += S.off[2]; }
     if (S.cur) {                                                 // where the station expects it: reached by sliding (c.d)
@@ -1240,7 +1271,7 @@ function stepSim(dt) {
       for (const [id, h] of b.steps) if (!S.steps.has(id)) {
         S.steps.set(id, h); S.note = TT(`注意：經過「${(D.byId.get(id) || {}).name}」時底部有約 ${h} mm 高低差（${(S.s/1000).toFixed(2)} m），可能卡住`, `Note: passing "${(D.byId.get(id) || {}).name}" there is a step of about ${h} mm under the workpiece (${(S.s/1000).toFixed(2)} m); it may get stuck`); S.noteT = 4000; }
       if (b.length) { S.s -= ds; S.alarm = {msg: TT(`工件被「${b.map(id => (D.byId.get(id) || {}).name).filter(Boolean).slice(0, 2).join("、")}」擋住（${(S.s/1000).toFixed(2)} m）`, `The workpiece is blocked by "${b.map(id => (D.byId.get(id) || {}).name).filter(Boolean).slice(0, 2).join(", ")}" (${(S.s/1000).toFixed(2)} m)`), ids: b};
-        if (!S.rot) { S.W = S.place(S.atl(S.s), S.s).slice(); S.W[12] += S.off[0]; S.W[13] += S.off[1]; S.W[14] += S.off[2]; }
+        if (!S.rot) { S.W = (S.onRollers(S.s, S.off) || S.place(S.atl(S.s), S.s)).slice(); S.W[12] += S.off[0]; S.W[13] += S.off[1]; S.W[14] += S.off[2]; }
         return simStatus(); }
       if (!S.rot) { const [g0, g1] = S.gapAt(S.s); const g = g1 - g0;
         if (g < 1e8 && g > 2.2 * S.pitch && !S.gaps.has(g0)) { S.gaps.add(g0);
@@ -1581,7 +1612,8 @@ function drawPickList() {
 }
 function setPickMode(on) {
   pickMode = on;
-  if (on) { if (sim) stopSim(); if (linePlay) document.getElementById("lineplay").click(); }
+  if (on) { if (sim) stopSim(); if (linePlay) document.getElementById("lineplay").click();
+    if (live && live.powered === false && !isSpin(live)) { held.set(live, liveF); livePlaying = false; } }   // keep the door where it is now
   document.getElementById("pickpanel").style.display = on ? "block" : "none";
   document.getElementById("markers").style.opacity = on ? 0.25 : 1;
   const b = document.getElementById("pickbtn"); b.textContent = on ? TT("■ 結束重新辨識", "■ Finish Re-detect") : TT("重新辨識機構", "Re-detect Parts");

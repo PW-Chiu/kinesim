@@ -8,6 +8,7 @@ Coordinates are shifted to the static set's centre and sent as float32 (the loca
 a few metres, so the resolution is about 0.0002 mm, far below the 0.3 mm contact tolerance).
 """
 import os
+import weakref
 import numpy as np
 
 MIN_BATCH = 20_000          # smaller batches are faster on the CPU (transfer + launch overhead)
@@ -41,17 +42,17 @@ class _Backend:
     """thin wrapper so the same code runs on CuPy (GPU) or NumPy (tests)"""
     def __init__(self, xp, to_host):
         self.xp, self.to_host = xp, to_host
-        self.dev = {}                                  # id(host array) -> (host ref, device array, centre)
+        self.dev = {}                                  # id(host array) -> (weak host ref, device array, centre)
 
     def upload(self, T, centre):
         key = id(T)
         hit = self.dev.get(key)
-        if hit is not None and hit[0] is T and np.array_equal(hit[2], centre):
+        if hit is not None and hit[0]() is T and np.array_equal(hit[2], centre):
             return hit[1]
         if len(self.dev) > 6:                          # keep device memory bounded
             self.dev.clear()
         D = self.xp.asarray((T - centre).astype(np.float32))
-        self.dev[key] = (T, D, centre)
+        self.dev[key] = (weakref.ref(T), D, centre)   # weak: a finished sweep's arrays must be freeable
         return D
 
     def narrow(self, A, B, a, b):
@@ -181,7 +182,11 @@ class _RawBackend(_Backend):
         if stat.grid is None or len(A) == 0:
             return np.zeros(0, np.int64), np.zeros(0, np.int64)
         hit = self.gdev.get(id(stat))
-        if hit is None or hit[0] is not stat:
+        if hit is None or hit[0]() is not stat:
+            # a weak reference only: holding the StaticSet itself kept every finished sweep's static
+            # triangles (a GB on a printer) alive in the worker until it hit its memory ceiling
+            for k_ in [k_ for k_, h_ in self.gdev.items() if h_[0]() is None]:
+                del self.gdev[k_]
             # several grids stay on the card (the static parts and each moving set in its own frame);
             # the oldest goes first
             while len(self.gdev) > 5:
@@ -189,7 +194,7 @@ class _RawBackend(_Backend):
             bi, uk, ust, ucnt = stat.grid
             org = np.round(stat.lo / stat.cell).astype(np.int64)        # whole cells: no rounding in the shift
             centre = org * float(stat.cell)
-            hit = (stat, org, centre,
+            hit = (weakref.ref(stat), org, centre,
                    cp.asarray(np.ascontiguousarray(stat.B - centre, dtype=np.float32)),
                    cp.asarray(np.ascontiguousarray(uk, dtype=np.int64)),
                    cp.asarray(np.ascontiguousarray(ust, dtype=np.int32)),
@@ -215,12 +220,12 @@ class _RawBackend(_Backend):
     def upload(self, T, centre):
         key = id(T)
         hit = self.dev.get(key)
-        if hit is not None and hit[0] is T and np.array_equal(hit[2], centre):
+        if hit is not None and hit[0]() is T and np.array_equal(hit[2], centre):
             return hit[1]
         if len(self.dev) > 6:
             self.dev.clear()
         D = self.cp.asarray(np.ascontiguousarray((T - centre), dtype=np.float32))
-        self.dev[key] = (T, D, centre)
+        self.dev[key] = (weakref.ref(T), D, centre)   # weak: a finished sweep's arrays must be freeable
         return D
 
     def narrow(self, A, B, a, b):
