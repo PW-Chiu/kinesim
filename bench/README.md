@@ -3,7 +3,7 @@
 **English** | [繁體中文](README.zh-TW.md)
 
 ```bash
-python bench/run_bench.py four_bar,slider_crank,hinge_stop,slider_stop,cylinder_lever,lead_screw 3   # 168 cases
+python bench/run_bench.py four_bar,slider_crank,hinge_stop,slider_stop,cylinder_lever,lead_screw,cam_follower,cam_roller,cam_profile,cam_profile_roller 3   # 312 cases
 # results go to bench/out/ (set KINESIM_BENCH_DIR to change it)
 ```
 Each case runs end to end:
@@ -27,8 +27,20 @@ Each case randomizes:
 | Slide + stop | Gap distance |
 | Cylinder lever | Law of cosines: lever angle vs cylinder length (stroke-driven) |
 | Lead screw table | Travel = lead × turns (lead from the name: T8x8, T8x2, Tr12x3, SFU1605), 3 turns each way |
+| Eccentric cam, flat follower | Lift = e (sin(θ0 + θ) − sin θ0), one full turn each way |
+| Eccentric cam, roller follower | Roller centre y = e sin φ + √((R + r)² − e² cos² φ), one full turn each way |
+| Free-outline cam (B-spline side), flat follower | Face height = highest point of the turned outline (exact B-spline curve, 20 000 points), one full turn each way |
+| Free-outline cam, roller follower | Roller centre = max over the outline of y + √(r² − x²), one full turn each way |
 
-Result (round 8): 168/168 pass. Kinematic error is below 1e-8, interference-limit error is at most 0.072°/mm, and axis error is at most 0.002°.
+Result (round 10): 312/312 pass. Kinematic error is below 1e-4 mm (free-outline cams), 1e-7 (eccentric cams) and 1e-8 (the rest), interference-limit error is at most 0.072°/mm, and axis error is at most 0.01°. A cam pair has no fixed axis, so only its presence is checked.
+
+## Round 10 (free-outline cams)
+A cam whose side is one B-spline face (as CAD writes any cam that is not a circle) is now a cam pair too. The touching face must run along the pivot axis, the pivot must lie inside the outline, the contact must be a narrow band seen from the pivot, and the follower must lie outside. The outline is the cam's section across the pivot, refined to 0.1 mm steps and projected onto the exact B-spline surface, so the contact point follows the real curve and not the facets. Problems found and fixed:
+1. **A periodic B-spline face whose boundary starts on the seam collapsed into a sliver.** The boundary unwrapped to one period past the knots, and the surface was evaluated outside its domain. Closed directions now wrap. This affects any closed B-spline face in a real file, not only cams.
+2. **B-spline faces were cut too coarsely at tight bends** (facets up to 25° off the surface): contacts at a cam's nose were not found. A B-spline facet now turns at most 7.5°, never finer than 0.25 mm. On the 2 129-part production-line model this adds 19 % triangles (1.28 M → 1.53 M) and finds no false cam pair.
+
+## Round 9 (cams)
+Before this round a cam and its follower touched along a line that the contact analysis read as resting faces, and R8 bolted the follower to the cam. Now such a contact (a round face off the part's own pivot, touching along a line, follower outside it) becomes a cam pair: the two stay in touch along the contact normal, recomputed from the shapes at every pose (`cams.py`). Flat-faced, roller and point followers are handled; the cam profile is the exact circle of an eccentric. (Round 10 adds free outlines.) A roller is an idle spinner and is held to its pin (R9), which changes nothing in the motion.
 
 ## Problems found and fixed in round 8 (lead screw table)
 1. **Part names written as `\X2\` escapes lost every CJK character** when the STEP file was read (the escapes were decoded, then pushed back through latin-1). CAD programs write non-ASCII names this way, so such files lost their Chinese names. The benchmark's own STEP writer now also writes names this way instead of in the computer's locale encoding.

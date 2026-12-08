@@ -158,18 +158,18 @@ python app.py                                                      # 瀏覽器�
 ## 測試
 
 ```bash
-python bench/run_bench.py four_bar,slider_crank,hinge_stop,slider_stop,cylinder_lever,lead_screw 3
+python bench/run_bench.py four_bar,slider_crank,hinge_stop,slider_stop,cylinder_lever,lead_screw,cam_follower,cam_roller,cam_profile,cam_profile_roller 3
 ```
 每個案例：程式產生機構 → 寫成真正的 STEP → 完整流程 → 與理論解比對
-（四連桿 Freudenstein、曲柄滑塊閉合解、擋塊接觸角、氣缸餘弦定律、螺桿滑台 導程 × 圈數）。
+（四連桿 Freudenstein、曲柄滑塊閉合解、擋塊接觸角、氣缸餘弦定律、螺桿滑台 導程 × 圈數、偏心輪凸輪升程閉合解、任意外形（B-spline）凸輪依精確曲線算出的升程）。
 隨機變化尺寸、整體旋轉、零件原點、間隙、銷軸畫法、零件名稱有無意義。
 
-v1.2.2：**168 / 168 通過**，運動誤差 < 1e-8，干涉極限誤差 ≤ 0.072 mm／°。詳見 [bench/README.zh-TW.md](bench/README.zh-TW.md)。
+目前結果：**312 / 312 通過**，運動誤差 < 1e-8（任意外形凸輪 < 1e-4 mm），干涉極限誤差 ≤ 0.072 mm／°。詳見 [bench/README.zh-TW.md](bench/README.zh-TW.md)。
 
 ## 目前限制
 - 開發階段，規則仍在調整，結果請當參考並人工確認標示「待確認」的關節。
 - 接觸是雙向限制：無法單靠幾何分辨「放在上面」與「被夾住」，需要工件名稱或手動修正。
-- 凸輪等非固定比例耦合尚未處理；齒輪只處理固定比例。
+- 凸輪：支援繞銷軸轉動的盤形凸輪，包括偏心輪（圓形）和任意外形（B-spline 側面），從動件可為平底、滾子、刀口。溝槽凸輪、圓柱凸輪，以及外形由許多小面拼成的凸輪還不會辨識。齒輪只處理固定比例。
 - 桌面視窗目前只在 Windows 上完整測試。
 
 ## 授權

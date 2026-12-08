@@ -74,6 +74,9 @@ def joint_rows(j, poses):
         for e in np.eye(3):
             add(np.cross(p, e), e)
         return np.array(rows)
+    if j["kind"] == "K":
+        import cams                                   # cam pair: in touch along the contact normal
+        return cams.rows(j, poses)
     if j["kind"] == "H":
         # screw pair: only the lead ties them (sliding along d = pitch x turning about d).  Sideways the
         # nut floats on the screw, as a nut does on a real lead screw (a little play, spherical seats):
@@ -98,6 +101,9 @@ def joint_rows(j, poses):
 
 def joint_residual(j, poses):
     """Position-level error of a joint (for drift correction), same row count as joint_rows."""
+    if j["kind"] == "K":
+        import cams
+        return cams.residual(j, poses)
     R1, t1 = poses[j["g1"]]
     R2, t2 = poses[j["g2"]]
     if j["kind"] == "W":

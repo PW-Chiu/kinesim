@@ -169,7 +169,7 @@ Put an `overrides.json` file in the job folder to tell KineSim design intent it 
 ## Tests
 
 ```bash
-python bench/run_bench.py four_bar,slider_crank,hinge_stop,slider_stop,cylinder_lever,lead_screw 3
+python bench/run_bench.py four_bar,slider_crank,hinge_stop,slider_stop,cylinder_lever,lead_screw,cam_follower,cam_roller,cam_profile,cam_profile_roller 3
 ```
 Each case works like this:
 1. The benchmark generates a mechanism.
@@ -180,16 +180,18 @@ Each case works like this:
    - slider-crank: closed-form solution;
    - stop blocks: contact angle;
    - cylinder lever: law of cosines;
-   - lead screw table: travel = lead × turns.
+   - lead screw table: travel = lead × turns;
+   - eccentric cam with flat or roller follower: closed-form lift;
+   - free-outline (B-spline) cam with flat or roller follower: lift from the exact B-spline curve.
 
 Each run randomizes the size, overall rotation, part origins, clearance, how pins are drawn, and whether part names are meaningful.
 
-v1.2.2 result: **168 / 168 cases pass**. Kinematic error is below 1e-8, and interference-limit error is at most 0.072 mm / °. See [bench/README.md](bench/README.md).
+Current result: **312 / 312 cases pass**. Kinematic error is below 1e-8 (below 1e-4 mm for free-outline cams), and interference-limit error is at most 0.072 mm / °. See [bench/README.md](bench/README.md).
 
 ## Current limitations
 - KineSim is still in development, and the rules are still being tuned. Treat the results as guidance, and check by hand any joint marked "to be confirmed".
 - A contact constrains both ways, so geometry alone cannot tell "resting on" from "clamped". Workpiece names or manual corrections settle that.
-- Couplings with a varying ratio, such as cams, are not handled yet. Gears are handled with fixed ratios only.
+- Cams: disk cams turning on a pin are handled, both eccentric (round) and free-outline (B-spline side face), with flat, roller or point followers. Grooved (face) cams, barrel cams and cams drawn as many small faces are not recognised yet. Gears are handled with fixed ratios only.
 - The desktop window is fully tested only on Windows.
 
 ## License

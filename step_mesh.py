@@ -106,6 +106,8 @@ class Plane(Surface):
 
 
 MIN_BSPLINE_STEP = 0.25      # mm
+BSPLINE_TURN = np.radians(7.5)   # most a B-spline facet may turn (see BSplineSurf.steps)
+BSPLINE_KEEP = 20.0          # mm: B-spline faces at least this big keep their exact surface (cams.py)
 EDGE_TOL = 0.01              # mm: a curved edge keeps only the points needed to stay this close to the curve
 
 
@@ -277,8 +279,15 @@ class BSplineSurf(Surface):
         self.tree = cKDTree(self.gP)
 
     def eval(self, uv):
-        iu, Nu = bspline_local(self.Uk, self.pu, uv[:, 0])
-        iv, Nv = bspline_local(self.Vk, self.pv, uv[:, 1])
+        # a closed direction wraps: a boundary loop starting on the seam unwraps to [u1, u1 + period] (the
+        # whole side of a free-outline cam was evaluated past its knots and collapsed to a 9 mm sliver)
+        u, v = uv[:, 0], uv[:, 1]
+        if self.periodic_u:
+            u = self.urange[0] + np.mod(u - self.urange[0], self.period_u)
+        if self.periodic_v:
+            v = self.vrange[0] + np.mod(v - self.vrange[0], self.period_v)
+        iu, Nu = bspline_local(self.Uk, self.pu, u)
+        iv, Nv = bspline_local(self.Vk, self.pv, v)
         if self._Cw is None:
             self._Cw = self.C * self.W[..., None]
         out = np.empty((len(uv), 3))
@@ -319,6 +328,11 @@ class BSplineSurf(Surface):
     def normal(self, uv):
         lo = np.array([self.urange[0], self.vrange[0]])
         hi = np.array([self.urange[1], self.vrange[1]])
+        uv = np.array(uv, float)
+        if self.periodic_u:
+            uv[:, 0] = lo[0] + np.mod(uv[:, 0] - lo[0], self.period_u)
+        if self.periodic_v:
+            uv[:, 1] = lo[1] + np.mod(uv[:, 1] - lo[1], self.period_v)
         Pu, Pv = self._derivs(np.clip(uv, lo + 1e-5 * self.period_u, hi - 1e-5 * self.period_v))
         n = np.cross(Pu, Pv)
         return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-20)
@@ -333,7 +347,23 @@ class BSplineSurf(Surface):
         # tiny B-spline faces, and 20x20 each made 220 000 triangles of 0.01 mm (5 of the 8 million
         # static triangles of a printer, every collision check crawled through them)
         target = max(ext / 20, min(MIN_BSPLINE_STEP, ext / 2))
-        return target / max(lu, 1e-12), target / max(lv, 1e-12)
+        du, dv = target / max(lu, 1e-12), target / max(lv, 1e-12)
+        # and no facet turning more than BSPLINE_TURN: a cam's nose or any tight bend of a big face was cut
+        # in ~12 mm chords, its facet normals 25 deg off the surface (contacts there were not found, and the
+        # outline sagged a few tenths of a mm).  Never finer than MIN_BSPLINE_STEP all the same.
+        for ax_, L_ in ((0, lu), (1, lv)):
+            seg = np.diff(g, axis=ax_)
+            seg = seg / np.maximum(np.linalg.norm(seg, axis=2, keepdims=True), 1e-12)
+            cosang = np.clip(np.einsum("ijk,ijk->ij", *((seg[:-1], seg[1:]) if ax_ == 0 else (seg[:, :-1], seg[:, 1:]))), -1, 1)
+            turn = float(np.arccos(cosang).sum(axis=ax_).max())          # total turning along this direction
+            if turn > BSPLINE_TURN:
+                per = self.period_u if ax_ == 0 else self.period_v
+                d_ = max(per * BSPLINE_TURN / turn, MIN_BSPLINE_STEP / max(L_, 1e-12))
+                if ax_ == 0:
+                    du = min(du, d_)
+                else:
+                    dv = min(dv, d_)
+        return du, dv
 
 
 # ============================================================ face tessellation
@@ -695,6 +725,12 @@ class BrepMesher:
                 for k in ("r", "R"):
                     if hasattr(surf, k):
                         info[k] = getattr(surf, k)
+            elif surf.kind == "bspline" and np.linalg.norm(np.ptp(V.reshape(-1, 3), axis=0)) > BSPLINE_KEEP:
+                # the exact surface of a big free-form face (a cam's outline is followed on it, see cams.py);
+                # small ones (knurls, fillets, a printer has thousands) are not kept
+                info["bs"] = dict(pu=surf.pu, pv=surf.pv, C=surf.C.astype(np.float32), Uk=np.asarray(surf.Uk, float),
+                                  Vk=np.asarray(surf.Vk, float), W=surf.W.astype(np.float32),
+                                  pc=(surf.periodic_u, surf.periodic_v))
             surfs.append(info)
         if not Vs:
             return None

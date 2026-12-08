@@ -6,6 +6,22 @@ Newest first. Version numbers are the GitHub releases (from v1.0.0); the interna
 
 ---
 
+## v1.3.0 (internal v38.0) — 2026-12-08: cams
+
+A cam turning on a pin and its follower are now recognised as a cam pair. Before, their line contact was read as two parts resting on each other, and R8 bolted the follower to the cam.
+
+- **Cam pairs:**
+  - eccentric (round) cams and free-outline cams (a B-spline side face, as CAD writes any non-round cam);
+  - flat-faced, roller and point followers;
+  - the follower stays in touch along the contact normal; the contact point and normal are recomputed from the shapes at every pose, so the follower follows the real outline, not the mesh facets.
+- **B-spline faces (all files, not only cams):**
+  - a closed B-spline face whose boundary starts on its seam is no longer collapsed into a sliver;
+  - tight bends are cut finer (each facet turns at most 7.5°), so contacts there are found. On a 2,129-part production-line model this adds 19 % triangles and finds no false cam pair.
+- **Benchmark:** 312/312 pass (168 before, plus 144 cam cases: eccentric and free-outline, flat and roller followers). Free-outline cam error is below 1e-4 mm.
+- Cached analyses are redone once after the update (geometry and analysis versions bumped).
+
+---
+
 ## v1.2.2 (internal v37.1) — 2026-12-08: lead screw benchmark, Chinese names in STEP files
 
 The benchmark has a new mechanism, a lead screw table: a screw turning in two end bosses of the frame and a carriage on two guide rods carrying the nut. The reference answer is travel = lead × turns. It found three problems:

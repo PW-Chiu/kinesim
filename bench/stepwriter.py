@@ -135,6 +135,37 @@ class StepWriter:
             faces.append(self.face([self.loop([(co1, True)])], p1, True))
         return self.solid(faces)
 
+    def bspline_prism(self, ctrl, z0, z1, degree=3):
+        """closed periodic B-spline profile (control points ctrl, m x 2 in the part's xy plane, not repeated)
+        extruded from z0 to z1 along +z: a B-spline side face and two flat caps, as CAD writes a cam"""
+        from scipy.interpolate import BSpline
+        P = np.asarray(ctrl, float)
+        m, p = len(P), degree
+        Pw = np.vstack([P, P[:p]])                       # wrapped: periodic, C2 all round
+        kn = np.arange(m + p + p + 1, dtype=float)       # uniform knots, domain [p, m + p]
+        crv = BSpline(kn, Pw, p)
+        s0 = crv(float(p))
+        mults = "(" + ", ".join("1" for _ in kn) + ")"
+        knots = "(" + ", ".join(f"{k:.1f}" for k in kn) + ")"
+
+        def curve(z):
+            pts = ", ".join(f"#{self.pt([q[0], q[1], z])}" for q in Pw)
+            c = self.add(f"B_SPLINE_CURVE_WITH_KNOTS ( 'NONE', {p}, ( {pts} ), .UNSPECIFIED., .T., .F., {mults}, {knots}, .UNSPECIFIED. )")
+            v = self.vtx([s0[0], s0[1], z])
+            return self.add(f"EDGE_CURVE ( 'NONE', #{v}, #{v}, #{c}, .T. )")
+        e0, e1 = curve(z0), curve(z1)
+        rows = ", ".join("( " + f"#{self.pt([q[0], q[1], z0])}, #{self.pt([q[0], q[1], z1])}" + " )" for q in Pw)
+        surf = self.add(f"B_SPLINE_SURFACE_WITH_KNOTS ( 'NONE', {p}, 1, ( {rows} ), .UNSPECIFIED., .T., .F., .F., "
+                        f"{mults}, ( 2, 2 ), {knots}, ( 0.0, 1.0 ), .UNSPECIFIED. )")
+        # the side's orientation: (dP/du x dP/dv) points out of a counter-clockwise profile
+        side = self.face([self.loop([(e1, True)]), self.loop([(e0, False)])], surf, True)
+        x = [1.0, 0, 0]
+        p0 = self.add(f"PLANE ( 'NONE', #{self.ax([0, 0, z0], [0, 0, -1.0], x)} )")
+        p1 = self.add(f"PLANE ( 'NONE', #{self.ax([0, 0, z1], [0, 0, 1.0], x)} )")
+        bot = self.face([self.loop([(e0, False)])], p0, True)
+        top = self.face([self.loop([(e1, True)])], p1, True)
+        return self.solid([side, bot, top])
+
     # -------- product structure
     def part(self, name, solids):
         name = step_str(name)

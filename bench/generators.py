@@ -57,6 +57,8 @@ class Case:
             for kind, args in solids:
                 if kind == "box":
                     ids.append(w.box(*args))
+                elif kind == "bsprism":
+                    ids.append(w.bspline_prism(*args))
                 else:
                     ids.append(w.tube(*args))
             nm = label if self.names == "named" else f"part{n + 1:02d}"
@@ -376,3 +378,203 @@ def lead_screw(rng, names="named", mode="integrated", c=0.05):
 
 
 FAMILIES["lead_screw"] = lead_screw
+
+
+def cam_follower(rng, names="named", mode="integrated", c=0.05):
+    """eccentric disk cam on a pin in the frame, flat-faced follower sliding in guide walls above it
+    (spring-loaded onto the cam: kept in contact).  Truth: follower lift = e (sin(th0 + th) - sin th0)."""
+    t, rp = 10.0, 6.0
+    e = rng.uniform(8, 18)                     # eccentricity
+    Rc = rng.uniform(32, 42)                   # disk radius (> e + boss)
+    th0 = rng.uniform(0, 2 * np.pi)            # where the disk centre points at the start
+    w = e + 12                                 # follower half width (covers the contact point's x = +-e)
+    Lf = 60.0
+    case = Case(rng, names, "cam_follower")
+    O = np.array([0.0, 0, 0])
+    C0 = O + e * np.array([np.cos(th0), np.sin(th0), 0])
+    yf = C0[1] + Rc + c                        # follower's flat bottom face, resting on the disk
+    case.part("ground", "底座")
+    g = case.parts[0][3]
+    g.append(("box", ([-Rc - e - 40, -Rc - e - 30, -12], [Rc + e + 40, e + Rc + Lf + 2 * e + 40, 0])))
+    z1 = t + c                                 # cam hub layer (on the pin)
+    zd = z1 + t + 5                            # disk layer, above the hub (and above a separate pin's head)
+    y_w = e + Rc + 6                           # guide walls start above anything the cam reaches
+    for sx in (+1, -1):
+        x_in = sx * (w + c)
+        g.append(("box", ([min(x_in, x_in + 8 * sx), y_w, 0], [max(x_in, x_in + 8 * sx), y_w + Lf + 2 * e + 20, zd + t])))
+    case.part("cam", "偏心輪 cam")
+    cs = case.parts[-1][3]
+    boss_with_pin(case, "cam", np.eye(4), O, z1, t, rp, mode)
+    cs.append(("tube", ([C0[0], C0[1], zd], Z, t, Rc, 0.0)))     # the eccentric disk
+    pin_joint(case, "ground", "cam", O, 0.0, t, rp, c, mode, hole_frame=np.eye(4), pin_frame=np.eye(4))
+    Ff = np.eye(4)
+    Ff[:3, 3] = [0, yf, 0]
+    case.part("follower", "從動件 follower", Ff)
+    fs = case.parts[-1][3]
+    fs.append(("box", ([-w, 0, zd], [w, Lf, zd + t])))          # flat face at local y = 0 on the disk's layer
+    fs.append(("box", ([-w, Lf - 25, c], [w, Lf, zd])))         # foot down onto the plate, between the walls
+    case.truth["joints"] += [
+        {"type": "P", "a": "ground", "b": "follower", "p": [0, yf + Lf / 2, zd], "d": [0, 1.0, 0]},
+        {"type": "K", "a": "cam", "b": "follower", "p": [C0[0], C0[1] + Rc, zd + t / 2], "d": [0, 1.0, 0]},
+    ]
+    case.truth.update(dof=1, input=("ground", "cam", O.tolist()), output=("ground", "follower", [0, 1.0, 0]),
+                      kind="cam", params=dict(e=e, Rc=Rc, th0=th0))
+    return case
+
+
+FAMILIES["cam_follower"] = cam_follower
+
+
+def cam_roller(rng, names="named", mode="integrated", c=0.05):
+    """eccentric disk cam with a roller follower: the roller turns on a pin of the follower, which slides in
+    guide walls along a line through the cam pivot.  Truth: roller centre at
+    y = e sin(phi) + sqrt((Rc + r)^2 - e^2 cos^2(phi)), phi = th0 + th.  The roller's own spin changes nothing:
+    like any idle spinner it is held to its pin (R9), so the mechanism has one degree of freedom."""
+    t, rp, rpr = 10.0, 6.0, 4.0
+    e = rng.uniform(8, 18)
+    Rc = rng.uniform(32, 42)
+    th0 = rng.uniform(0, 2 * np.pi)
+    rr = 2.2 * rpr                             # roller radius (the roller is the boss around its pin)
+    rf = rr + c                                # drawn with the clearance kept as a gap
+    yr0 = e * np.sin(th0) + np.sqrt((Rc + rf) ** 2 - (e * np.cos(th0)) ** 2)
+    wf, Lf = 14.0, 70.0
+    case = Case(rng, names, "cam_roller")
+    O = np.array([0.0, 0, 0])
+    C0 = O + e * np.array([np.cos(th0), np.sin(th0), 0])
+    case.part("ground", "底座")
+    g = case.parts[0][3]
+    z1 = t + c
+    zd = z1 + t + 5                            # disk and roller layer
+    zf = zd + t + c                            # follower layer, above the roller
+    g.append(("box", ([-Rc - e - 40, -Rc - e - 30, -12], [Rc + e + 40, e + Rc + 2 * rr + Lf + 2 * e + 40, 0])))
+    y_w = e + Rc + 2 * rr + 6                  # guide walls start above anything cam and roller reach
+    for sx in (+1, -1):
+        x_in = sx * (wf + c)
+        g.append(("box", ([min(x_in, x_in + 8 * sx), y_w, 0], [max(x_in, x_in + 8 * sx), y_w + Lf + 2 * e + 20, zf + t])))
+    case.part("cam", "偏心輪 cam")
+    cs = case.parts[-1][3]
+    boss_with_pin(case, "cam", np.eye(4), O, z1, t, rp, mode)
+    cs.append(("tube", ([C0[0], C0[1], zd], Z, t, Rc, 0.0)))
+    pin_joint(case, "ground", "cam", O, 0.0, t, rp, c, mode, hole_frame=np.eye(4), pin_frame=np.eye(4))
+    Pr = np.array([0.0, yr0, 0])
+    Fr = np.eye(4)
+    Fr[:3, 3] = Pr
+    case.part("roller", "滾子 roller", Fr)
+    Ff = np.eye(4)
+    Ff[:3, 3] = Pr
+    case.part("follower", "從動件 follower", Ff)
+    pin_joint(case, "roller", "follower", Pr, zd, t, rpr, c, "integrated", hole_frame=Fr, pin_frame=Ff)
+    case.truth["joints"].pop()                 # (its pin joint is not asked for: see above)
+    boss_with_pin(case, "follower", Ff, Pr, zf, t, rpr, "integrated")
+    fs = case.parts[-1][3]
+    fs.append(("box", ([-wf, 0.7 * rr, zf], [wf, Lf, zf + t])))            # stem up between the walls
+    fs.append(("box", ([-wf, Lf - 25, c], [wf, Lf, zf])))                   # foot down onto the plate
+    case.truth["joints"] += [
+        {"type": "P", "a": "ground", "b": "follower", "p": [0, yr0 + Lf / 2, zf], "d": [0, 1.0, 0]},
+        {"type": "K", "a": "cam", "b": "roller", "p": [0, yr0 - rf, zd + t / 2], "d": [0, 1.0, 0]},
+    ]
+    case.truth.update(dof=1, input=("ground", "cam", O.tolist()), output=("ground", "follower", [0, 1.0, 0]),
+                      kind="cam", params=dict(e=e, Rc=Rc, th0=th0, rf=rf))
+    return case
+
+
+FAMILIES["cam_roller"] = cam_roller
+
+
+def _cam_profile(rng, need_r=0.0):
+    """a smooth convex cam outline: periodic cubic B-spline through-ish r(phi) = R0 + a cos + b cos 2;
+    returns (control points m x 2, dense points of the exact curve n x 2).  need_r: the smallest radius of
+    curvature allowed (a roller must fit in every hollow)"""
+    from scipy.interpolate import BSpline
+    for _ in range(200):
+        R0, a, b = rng.uniform(34, 40), rng.uniform(5, 10), rng.uniform(1.5, 3.5)
+        pa, pb = rng.uniform(0, 2 * np.pi, 2)
+        ph = np.linspace(0, 2 * np.pi, 24, endpoint=False)
+        r = R0 + a * np.cos(ph - pa) + b * np.cos(2 * (ph - pb))
+        C = np.c_[r * np.cos(ph), r * np.sin(ph)]
+        Pw = np.vstack([C, C[:3]])
+        crv = BSpline(np.arange(len(Pw) + 4, dtype=float), Pw, 3)
+        u = np.linspace(3, len(C) + 3, 20000, endpoint=False)
+        D, D1, D2 = crv(u), crv.derivative(1)(u), crv.derivative(2)(u)
+        k = (D1[:, 0] * D2[:, 1] - D1[:, 1] * D2[:, 0]) / np.linalg.norm(D1, axis=1) ** 3     # curvature (ccw > 0)
+        if k.min() > 0 and 1 / k.max() > need_r:
+            return C, D
+    raise RuntimeError("no cam profile")
+
+
+def _rot(D, th):
+    c_, s_ = np.cos(th), np.sin(th)
+    return np.c_[c_ * D[:, 0] - s_ * D[:, 1], s_ * D[:, 0] + c_ * D[:, 1]]
+
+
+def cam_profile(rng, names="named", mode="integrated", c=0.05, follower="flat"):
+    """disk cam of free outline (a B-spline side face, as CAD writes one) on a pin in the frame; flat-faced or
+    roller follower sliding along a line through the pivot.  Truth from the exact B-spline:
+    flat: face height = max y of the turned outline; roller: centre = max (y + sqrt(r^2 - x^2))."""
+    t, rp, rpr = 10.0, 6.0, 4.0
+    rr = 2.2 * rpr
+    rf = rr + c
+    C, D = _cam_profile(rng, need_r=rr + 2 if follower == "roller" else 0.0)
+    Rmax = float(np.linalg.norm(D, axis=1).max())
+
+    def height(th):
+        X = _rot(D, th)
+        if follower == "flat":
+            return float(X[:, 1].max())
+        m_ = np.abs(X[:, 0]) < rf
+        return float((X[m_, 1] + np.sqrt(rf ** 2 - X[m_, 0] ** 2)).max())
+    h0 = height(0.0)
+    case = Case(rng, names, "cam_profile" if follower == "flat" else "cam_profile_roller")
+    O = np.array([0.0, 0, 0])
+    z1 = t + c
+    zd = z1 + t + 5
+    zf = zd + t + c if follower == "roller" else zd
+    w = Rmax + 5 if follower == "flat" else 14.0
+    Lf = 70.0
+    reach = Rmax + (2 * rr if follower == "roller" else 0) + 6
+    case.part("ground", "底座")
+    g = case.parts[0][3]
+    g.append(("box", ([-Rmax - 50, -Rmax - 30, -12], [Rmax + 50, reach + Lf + 2 * Rmax, 0])))
+    for sx in (+1, -1):
+        x_in = sx * (w + c)
+        g.append(("box", ([min(x_in, x_in + 8 * sx), reach, 0], [max(x_in, x_in + 8 * sx), reach + Lf + Rmax, zf + t])))
+    case.part("cam", "凸輪 cam")
+    cs = case.parts[-1][3]
+    boss_with_pin(case, "cam", np.eye(4), O, z1, t, rp, mode)
+    cs.append(("bsprism", (C, zd, zd + t)))
+    pin_joint(case, "ground", "cam", O, 0.0, t, rp, c, mode, hole_frame=np.eye(4), pin_frame=np.eye(4))
+    if follower == "flat":
+        yf = h0 + c
+        Ff = np.eye(4)
+        Ff[:3, 3] = [0, yf, 0]
+        case.part("follower", "從動件 follower", Ff)
+        fs = case.parts[-1][3]
+        fs.append(("box", ([-w, 0, zd], [w, Lf, zd + t])))
+        fs.append(("box", ([-w, Lf - 25, c], [w, Lf, zd])))
+        kb = "follower"
+    else:
+        Pr = np.array([0.0, h0, 0])
+        Fr = np.eye(4)
+        Fr[:3, 3] = Pr
+        case.part("roller", "滾子 roller", Fr)
+        Ff = np.eye(4)
+        Ff[:3, 3] = Pr
+        case.part("follower", "從動件 follower", Ff)
+        pin_joint(case, "roller", "follower", Pr, zd, t, rpr, c, "integrated", hole_frame=Fr, pin_frame=Ff)
+        case.truth["joints"].pop()             # the idle roller is held to its pin (R9): not asked for
+        boss_with_pin(case, "follower", Ff, Pr, zf, t, rpr, "integrated")
+        fs = case.parts[-1][3]
+        fs.append(("box", ([-w, 0.7 * rr, zf], [w, Lf, zf + t])))
+        fs.append(("box", ([-w, Lf - 25, c], [w, Lf, zf])))
+        kb = "roller"
+    case.truth["joints"] += [
+        {"type": "P", "a": "ground", "b": "follower", "p": [0, h0 + Lf / 2, zf], "d": [0, 1.0, 0]},
+        {"type": "K", "a": "cam", "b": kb, "p": [0, h0, zd + t / 2], "d": [0, 1.0, 0]},
+    ]
+    case.truth.update(dof=1, input=("ground", "cam", O.tolist()), output=("ground", "follower", [0, 1.0, 0]),
+                      kind="cam", params=dict(lift=lambda th: height(th) - h0))
+    return case
+
+
+FAMILIES["cam_profile"] = cam_profile
+FAMILIES["cam_profile_roller"] = lambda rng, **k: cam_profile(rng, follower="roller", **k)

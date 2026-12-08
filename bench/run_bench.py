@@ -72,6 +72,9 @@ def run_case(family, seed, names, mode, c, quiet=True):
         cand = [j for j in m["joints"] if {j["g1"], j["g2"]} == {ga, gb} and j["kind"] in kinds]
         best = None
         for j in cand:
+            if tj["type"] == "K":                     # a cam pair has no fixed axis: its contact moves
+                best = (0.0, 0.0)
+                break
             ang = np.degrees(np.arccos(min(1.0, abs(float(np.asarray(j["d"]) @ dw)))))
             off = 0.0 if tj["type"] == "P" else float(np.linalg.norm(np.cross(np.asarray(j["p"]) - pw, dw)))
             if best is None or ang + off < best[0] + best[1]:
@@ -157,6 +160,39 @@ def run_case(family, seed, names, mode, c, quiet=True):
                 worst = max(worst, abs((np.degrees(th_meas - th_true) + 180) % 360 - 180))
                 sgot = max(sgot, abs(s_meas))
         out["kin_err"], out["kin_unit"], out["turned_deg"] = worst, "deg", 360.0 if sgot > 25 else sgot
+    elif truth["kind"] == "cam":
+        # turn the cam a full turn each way; the follower's lift must follow e (sin(th0 + th) - sin th0)
+        S = Sweeper(L, A, res, m, drv)
+        prm = truth["params"]
+        din = np.asarray([tj for tj in truth["joints"] if {tj["a"], tj["b"]} == {a_, b_}][0]["d_w"])
+        u = np.asarray([tj for tj in truth["joints"] if tj["type"] == "P"][0]["d_w"])
+        gf = g[truth["output"][1]]
+        worst, turned = 0.0, 0.0
+        for sgn in (+1, -1):
+            poses = {q: (np.eye(3), np.zeros(3)) for q in m["groups"]}
+            prev, acc = 0.0, 0.0
+            for k in range(72):                          # 72 x 5 deg = one turn
+                r = S.step(poses, sgn * np.radians(5.0))
+                if r is None:
+                    out["kin_fail"] = f"locked at {k} ({'+-'[sgn < 0]})"
+                    break
+                poses = r[0]
+                th = angle_about(rel_pose(poses, gi, go)[0], din)
+                acc += (th - prev + 180) % 360 - 180
+                prev = th
+                lift = rel_pose(poses, g[a_], gf)[1] @ u
+                if "lift" in prm:                         # free outline: from the exact B-spline
+                    want = prm["lift"](np.radians(acc))
+                elif "rf" in prm:                         # roller: its centre rides on the offset circle
+                    y_ = lambda ph: prm["e"] * np.sin(ph) + np.sqrt((prm["Rc"] + prm["rf"]) ** 2 - (prm["e"] * np.cos(ph)) ** 2)
+                    want = y_(prm["th0"] + np.radians(acc)) - y_(prm["th0"])
+                else:                                     # flat face: simple harmonic lift
+                    want = prm["e"] * (np.sin(prm["th0"] + np.radians(acc)) - np.sin(prm["th0"]))
+                worst = max(worst, abs(lift - want))
+                turned = max(turned, abs(acc))
+                if DEBUG:
+                    print("cam", sgn, k, round(acc, 2), round(lift, 5), round(want, 5), round(lift - want, 5))
+        out["kin_err"], out["kin_unit"], out["turned_deg"] = worst, "mm", turned
     elif truth["kind"] == "screw":
         # turn the screw both ways; the carriage must travel lead x turns along the screw (either hand: the
         # thread is not modelled, so only the size of the ratio is checked, and it must not change sign)

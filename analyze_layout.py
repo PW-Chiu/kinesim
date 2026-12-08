@@ -10,6 +10,7 @@ import re
 from mechanism import UF, FASTENER, BEARING, mobility
 import fasteners
 import multibody
+import cams
 
 CYL_BARREL = re.compile(r"(SC\d+X\d+_c|SC\d+X\d+(?!.*_r)|_SC\d+X\d+_c)", re.I)
 CYL_ROD = re.compile(r"-rod|_r$|\)_r", re.I)
@@ -238,6 +239,9 @@ def analyze(L, res, log=print, overrides=None):
     if flex:
         contacts = [c for c in contacts if c[0] not in flex and c[1] not in flex]
     log(f"contacts {len(contacts)}  bearings split {len(bear)}  (workpieces excluded)")
+    # cam and follower touch along a line: taken out here (as found it reads as resting faces, and R8 bolted
+    # the follower to the cam); it becomes a cam joint once the bodies are known (end of analyze)
+    cam_pairs, contacts = cams.find(L, res, contacts, N, world_cyls, log=log)
 
     baxes0 = [(b["o"], b["d"], b["rout"]) for b in bear.values()]
 
@@ -1399,6 +1403,14 @@ def analyze(L, res, log=print, overrides=None):
         log(f"lead screw supports (cylindrical -> revolute): {nr}")
     if nh:
         log(f"lead screw nuts (screw pairs): {nh}")
+    nk = 0
+    for cp in cam_pairs:
+        g1_, g2_ = uf.f(cp["cam"]), uf.f(cp["fol"])
+        if g1_ != g2_:
+            joints.append(cams.make_joint(cp, g1_, g2_))
+            nk += 1
+    if nk:
+        log(f"cam joints: {nk}")
     log(f"joints {len(joints)}  resting {len(resting)}  other {len(other)}  fasteners merged {nf}")
 
     groups = collections.defaultdict(list)
