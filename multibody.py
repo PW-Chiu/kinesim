@@ -4,7 +4,9 @@ A STEP "part" may hold several solids.  Usually that is a weldment (rigid), but 
 print-in-place hinge, a motor (stator + rotor), a fan (housing + impeller) or a switch (body + plunger).
 Such a part is cut into rigid sub-bodies wherever two of its solids are joined by a shaft-in-hole fit
 (a cylinder of one solid sitting inside a same-size or slightly larger hole of another).  Solids that just
-touch stay together, so weldments are untouched.  Whether the fit really turns is decided afterwards by the
+touch stay together, so weldments are untouched.  In a CATIA file, solids lying 10 mm or more away from the
+rest of their part are cut apart too (CATIA writes whole sub-assemblies as one part; a SolidWorks multi-body
+part with two plates far apart is meant as one).  Whether the fit really turns is decided afterwards by the
 normal contact rules.
 """
 import numpy as np
@@ -13,6 +15,7 @@ from mechanism import BEARING
 
 FIT_MAX = 0.6          # largest radial clearance still called a fit (print-in-place hinges: 0.2 - 0.4 mm)
 TOUCH = 0.3
+APART = 10.0      # solids of one part this far from the rest are a separate body (CATIA sub-assembly parts)
 
 
 def _solid_data(V, F, surfs):
@@ -144,7 +147,36 @@ def _touch(V, F, X, Y, rng):
     return bool(np.min(d) < TOUCH + 0.7)
 
 
-def split_rep(V, F, surfs, name):
+def _samples(V, F, X, lo, hi, step):
+    """points on X's surface about `step` apart, in the box lo..hi"""
+    T = V[F[X["tris"]]]
+    T = T[np.all((T.max(1) >= lo) & (T.min(1) <= hi), axis=1)]
+    if not len(T):
+        return np.zeros((0, 3))
+    area = np.linalg.norm(np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]), axis=1) / 2
+    k = np.minimum(np.maximum(1, np.ceil(area / step ** 2)).astype(int), 4000)
+    idx = np.repeat(np.arange(len(T)), k)
+    rng = np.random.default_rng(2)
+    s_ = np.sqrt(rng.random(len(idx)))
+    r2 = rng.random(len(idx))
+    w = np.stack([1 - s_, s_ * (1 - r2), s_ * r2], 1)
+    P = np.vstack([np.einsum("ij,ijk->ik", w, T[idx]), T.reshape(-1, 3)])
+    return P[np.all((P >= lo) & (P <= hi), axis=1)]
+
+
+def _within(V, F, X, Y, dist):
+    """do X and Y come closer than dist anywhere?"""
+    if np.any(X["lo"] > Y["hi"] + dist) or np.any(Y["lo"] > X["hi"] + dist):
+        return False
+    lo, hi = np.maximum(X["lo"], Y["lo"]) - dist, np.minimum(X["hi"], Y["hi"]) + dist
+    step = max(dist / 3, 0.5)
+    Px, Py = _samples(V, F, X, lo, hi, step), _samples(V, F, Y, lo, hi, step)
+    if not len(Px) or not len(Py):
+        return False
+    return bool(cKDTree(Py).query(Px, distance_upper_bound=dist)[0].min() < dist)
+
+
+def split_rep(V, F, surfs, name, apart=False):
     """-> list of (V, F, surfs) rigid sub-bodies, or None when the part stays in one piece"""
     if BEARING.search(name) or len({f.get("solid") for f in surfs}) < 2 or any("solid" not in f for f in surfs):
         return None
@@ -156,8 +188,6 @@ def split_rep(V, F, surfs, name):
     # a grub screw in its threaded hole is also "a shaft in a hole": both halves must be real bodies
     fits = {(i, j) for i in range(n) for j in range(i + 1, n)
             if min(dia[i], dia[j]) >= max(4.0, 0.3 * max(dia[i], dia[j])) and _fit(S[i], S[j])}
-    if not fits:
-        return None
     par = list(range(n))
 
     def f(x):
@@ -168,13 +198,32 @@ def split_rep(V, F, surfs, name):
     rng = np.random.default_rng(0)
     for i in range(n):
         for j in range(i + 1, n):
-            if (i, j) not in fits and f(i) != f(j) and _touch(V, F, S[i], S[j], rng):
+            if fits and (i, j) not in fits and f(i) != f(j) and _touch(V, F, S[i], S[j], rng):
                 par[f(i)] = f(j)
-    if all(f(i) == f(j) for i, j in fits):
-        return None                                   # the fitted solids are welded together through a third one
     size = lambda i: float(np.linalg.norm(S[i]["hi"] - S[i]["lo"]))
     roots = sorted({f(i) for i in range(n)}, key=lambda r: -max(size(i) for i in range(n) if f(i) == r))
-    fit_roots = {f(i) for ij in fits for i in ij}
+    if not fits and not apart:
+        return None
+    if fits:
+        if all(f(i) == f(j) for i, j in fits):
+            return None                               # the fitted solids are welded together through a third one
+        fit_roots = {f(i) for ij in fits for i in ij}
+    else:
+        # no fit, but solids far from the rest of their part: not one rigid body.  CATIA writes a whole
+        # sub-assembly as one part (a stand and the plate a cylinder rod carries: the plate floats 43 mm
+        # from the stand).  Each real body is cut out and the contact rules join it to whatever holds it;
+        # small bits (lettering, a loose ball) still ride with the biggest body.
+        # bodies drawn a few millimetres apart (a cam disc over its hub) are still one part: only bodies at
+        # least APART away from each other are cut
+        for i in range(n):
+            for j in range(i + 1, n):
+                if f(i) != f(j) and _within(V, F, S[i], S[j], APART):
+                    par[f(i)] = f(j)
+        roots = sorted({f(i) for i in range(n)}, key=lambda r: -max(size(i) for i in range(n) if f(i) == r))
+        big = [r for r in roots if max(size(i) for i in range(n) if f(i) == r) >= max(10.0, 0.05 * size(max(range(n), key=size)))]
+        if len(big) < 2:
+            return None
+        fit_roots = set(big)
     main = [r for r in roots if r in fit_roots]
     for r in roots:                                   # loose internal solids ride with the biggest body
         if r not in fit_roots:
@@ -190,14 +239,14 @@ def split_rep(V, F, surfs, name):
     return out if len(out) >= 2 else None
 
 
-def split(meshes, leaves, log=print):
+def split(meshes, leaves, log=print, apart=False):
     """meshes: rep -> (V, F, surfs, name); leaves: [(path, name, rep, M)].  Returns the same with multi-body
     parts replaced by one rep / leaf per rigid sub-body."""
     new_mesh, sub = {}, {}
     for rep, (V, F, surfs, name) in meshes.items():
         parts = None
         try:
-            parts = split_rep(V, F, surfs, name)
+            parts = split_rep(V, F, surfs, name, apart)
         except Exception as e:                        # never let an odd part stop the import
             log(f"    multi-body check failed for {name}: {type(e).__name__}")
         if not parts:

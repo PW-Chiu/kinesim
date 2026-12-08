@@ -576,6 +576,9 @@ def tessellate_face(surf, loops3d, sense):
 
 # ============================================================ STEP glue
 
+SOLIDS = ("MANIFOLD_SOLID_BREP", "BREP_WITH_VOIDS")
+
+
 class BrepMesher:
     def __init__(self, step):
         self.s = step
@@ -653,9 +656,55 @@ class BrepMesher:
         self.edge_cache[ec] = P
         return P
 
+    def _curve_nurbs(self, cid):
+        """a B-spline curve as (degree, control points, full knot vector, weights)"""
+        t, a = self.s.get(cid)
+        if t == "COMPLEX":
+            b, k = a["B_SPLINE_CURVE"], a["B_SPLINE_CURVE_WITH_KNOTS"]
+            p, ctrl, mults, knots = int(b[0]), b[1], k[0], k[1]
+            W = np.array(a["RATIONAL_B_SPLINE_CURVE"][0], float) if "RATIONAL_B_SPLINE_CURVE" in a else None
+        elif t == "B_SPLINE_CURVE_WITH_KNOTS":
+            p, ctrl, mults, knots, W = int(a[1]), a[2], a[6], a[7], None
+        else:
+            raise NotImplementedError("swept " + t)
+        C = np.array([self.s.point(c) for c in ctrl])
+        return p, C, np.asarray(expand_knots(mults, knots), float), (np.ones(len(C)) if W is None else W)
+
+    def _swept(self, t, a, loops):
+        """SURFACE_OF_LINEAR_EXTRUSION / SURFACE_OF_REVOLUTION of a B-spline curve, written as the exact NURBS
+        surface it is (CATIA writes these).  As in ISO 10303-42, u runs along the swept curve and v along the
+        sweep, so the normal Su x Sv keeps the file's orientation."""
+        p, C, U, Wc = self._curve_nurbs(a[1])
+        uclosed = np.linalg.norm(C[0] - C[-1]) < 1e-9 * max(1.0, np.ptp(C, axis=0).max())
+        if t == "SURFACE_OF_LINEAR_EXTRUSION":
+            va = self.s.args(a[2])                       # VECTOR(name, direction, magnitude)
+            d = self.s.direction(va[1])
+            d = d / np.linalg.norm(d)
+            P = np.vstack(loops) if loops else C
+            h = (P - C[0]) @ d
+            v0, v1 = h.min() - 1.0, h.max() + 1.0          # the face's own extent along the sweep, as v
+            ctrl = np.stack([C + v0 * d, C + v1 * d], 1)
+            Vk = np.array([v0, v0, v1, v1])
+            return BSplineSurf(p, 1, ctrl, U, Vk, np.stack([Wc, Wc], 1), uclosed, False)
+        ax = self.s.args(a[2])                           # AXIS1_PLACEMENT(name, location, axis)
+        o = self.s.point(ax[1])
+        z = self.s.direction(ax[2]) if ax[2] else np.array([0, 0, 1.0])
+        z = z / np.linalg.norm(z)
+        c = o + ((C - o) @ z)[:, None] * z               # foot of each control point on the axis
+        r = C - c
+        e2 = np.cross(z, r)
+        th = np.arange(9) * np.pi / 4
+        wk = np.where(np.arange(9) % 2, np.cos(np.pi / 4), 1.0)
+        sc = np.where(np.arange(9) % 2, 1 / np.cos(np.pi / 4), 1.0)
+        ctrl = c[:, None] + (np.cos(th) * sc)[None, :, None] * r[:, None] + (np.sin(th) * sc)[None, :, None] * e2[:, None]
+        Vk = np.array([0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 4], float) / 4
+        return BSplineSurf(p, 2, ctrl, U, Vk, Wc[:, None] * wk[None], uclosed, True)
+
     # ---------- surfaces
-    def surface(self, sid):
+    def surface(self, sid, loops=None):
         t, a = self.s.get(sid)
+        if t in ("SURFACE_OF_LINEAR_EXTRUSION", "SURFACE_OF_REVOLUTION"):
+            return self._swept(t, a, loops)
         if t == "PLANE":
             return Plane(self.s.placement(a[1]))
         if t == "CYLINDRICAL_SURFACE":
@@ -697,7 +746,7 @@ class BrepMesher:
             if np.linalg.norm(L[0] - L[-1]) > 1e-6:
                 L = np.vstack([L, L[:1]])
             loops.append(L)
-        surf = self.surface(sid)
+        surf = self.surface(sid, loops)
         return surf, tessellate_face(surf, loops, sense), sense
 
     def solid_mesh(self, brep_id):
@@ -741,7 +790,7 @@ class BrepMesher:
         items = self.s.args(rep_id)[1]
         Vs, Fs, off, surfs = [], [], 0, []
         for it in items:
-            if self.s.type(it) != "MANIFOLD_SOLID_BREP":
+            if self.s.type(it) not in SOLIDS:         # a brep with voids: its outer shell (voids are inside)
                 continue
             r = self.solid_mesh(it)
             if r is None:

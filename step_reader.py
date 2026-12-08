@@ -174,7 +174,8 @@ class Step:
     def assembly(self):
         """Return list of leaf instances: (instance_path_name, product_name, brep_rep_id, 4x4 world matrix)."""
         pd_name = {}
-        for i in self.ids("PRODUCT_DEFINITION"):
+        PDS = ("PRODUCT_DEFINITION", "PRODUCT_DEFINITION_WITH_ASSOCIATED_DOCUMENTS")   # the second: CATIA AP203
+        for i in [i for t in PDS for i in self.ids(t)]:
             pdf = self.args(i)[2]
             prod = self.args(pdf)[2]
             pd_name[i] = self.args(prod)[0] or self.args(prod)[1]
@@ -182,7 +183,7 @@ class Step:
         pds_of_pd, pd_rep = {}, {}
         for i in self.ids("PRODUCT_DEFINITION_SHAPE"):
             d = self.args(i)[2]
-            if self.type(d) == "PRODUCT_DEFINITION":
+            if self.type(d) in PDS:
                 pds_of_pd[i] = d
         for i in self.ids("SHAPE_DEFINITION_REPRESENTATION"):
             pds, rep = self.args(i)

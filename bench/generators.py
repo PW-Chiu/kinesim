@@ -578,3 +578,121 @@ def cam_profile(rng, names="named", mode="integrated", c=0.05, follower="flat"):
 
 FAMILIES["cam_profile"] = cam_profile
 FAMILIES["cam_profile_roller"] = lambda rng, **k: cam_profile(rng, follower="roller", **k)
+
+
+# ---------------------------------------------------------------- pneumatic cylinders
+ROD_R = {20: 5.0, 25: 5.0, 32: 6.0, 40: 8.0, 50: 10.0, 63: 10.0}
+
+
+def _cyl_name(rng, kind, D, S):
+    """a catalogue-style model number (AirTAC or CKD) for a cylinder of bore D and stroke S"""
+    S = int(S)
+    if kind == "rod":
+        opts = [f"SC{D}X{S}S", f"MAL{D}X{S}", f"SI{D}X{S}S", f"SCA2-00-{D}B-{S}", f"CMK2-00-{D}-{S}", f"SSD-L-{D}-{S}"]
+    elif kind == "guided":
+        opts = [f"TN{D}X{S}S", f"TCL{D}X{S}S", f"STG-M-{D}-{S}", f"STS-B-{D}-{S}"]
+    else:
+        opts = [f"HLQ{D}X{S}SA", f"HLH{D}X{S}S", f"LCR-{D}-{S}", f"LCG-{D}-{S}"]
+    return str(rng.choice(opts))
+
+
+def _pocket(g, x0, x1, hw, h=5.0, c=0.0):
+    """walls on the ground plate round a foot x0..x1, -hw..hw: the body sits in it, held every way"""
+    g.append(("box", ([x0 - 8, hw + c, 0], [x1 + 8, hw + c + 8, h])))
+    g.append(("box", ([x0 - 8, -hw - c - 8, 0], [x1 + 8, -hw - c, h])))
+    g.append(("box", ([x0 - 8 - c, -hw, 0], [x0 - c, hw, h])))
+    g.append(("box", ([x1 + c, -hw, 0], [x1 + 8 + c, hw, h])))
+
+
+def _barrel(sol, y, zc, x0, Lb, Rb, Ro, rr, tc, c, front=True):
+    """a cylinder barrel along +x at (y, zc): rear cover x0-tc..x0, tube x0..x0+Lb, front cover with the rod hole"""
+    sol.append(("tube", ([x0 - tc, y, zc], [1, 0, 0], tc, Ro, 0.0)))
+    sol.append(("tube", ([x0, y, zc], [1, 0, 0], Lb, Ro, Rb)))
+    if front:
+        sol.append(("tube", ([x0 + Lb, y, zc], [1, 0, 0], tc, Ro, rr + c)))
+
+
+def _rod(sol, y, zc, xin, Lp, Rp, rr, tip):
+    """piston xin..xin+Lp (none if Lp == 0) and rod on to the tip"""
+    if Lp > 0:
+        sol.append(("tube", ([xin, y, zc], [1, 0, 0], Lp, Rp, 0.0)))
+    sol.append(("tube", ([xin + Lp, y, zc], [1, 0, 0], tip - xin - Lp, rr, 0.0)))
+
+
+def cylinder(rng, names="named", mode="rod", c=0.05):
+    """an air cylinder on a ground plate: 'rod' (piston rod, rod end guided in a slot), 'rod_plain' (the same
+    drawn without a piston: the rod in a blind bore, as simplified CAD draws one), 'guided' (twin rods with
+    an end plate, AirTAC TN / CKD STG), 'slide' (slide table on the body, AirTAC HLQ / CKD LCR).  Drawn
+    somewhere along its stroke.  Truth: the travel window (-s0, S - s0) of the moving part along +x, the
+    stroke source the app must name, and whether it must be seen as driven."""
+    D = int(rng.choice([20, 25, 32, 40, 50, 63]))
+    S = float(rng.choice([25, 50, 75, 100, 125]))
+    s0 = float(rng.uniform(0.15, 0.85) * S)
+    Rb, rr = D / 2.0, ROD_R[D]
+    Ro, tc = Rb + 4.0, 10.0
+    case = Case(rng, names, "cylinder")
+    kind = {"rod": "rod", "rod_plain": "rod", "guided": "guided", "slide": "slide"}[mode]
+    model = _cyl_name(rng, kind, D, S)
+    case.part("ground", "底板")
+    g = case.parts[0][3]
+    case.part("body", model)
+    b = case.parts[1][3]
+    mov_label = {"rod": model + "_rod", "rod_plain": "活塞杆", "guided": "推板", "slide": "滑台"}[mode]
+    case.part("rod", mov_label)
+    r = case.parts[2][3]
+    if mode in ("rod", "rod_plain", "guided"):
+        piston = mode != "rod_plain"
+        Lp = 0.5 * D if piston else 0.0
+        if piston:
+            Lb = S + Lp                                     # bore: the piston runs S between the covers
+        else:
+            Lb = S + 4.0 * rr                               # blind bore; the rod keeps 2 diameters in it
+            Rb_ = rr + c
+        ys = [0.0] if mode != "guided" else [-(Ro + 3.0), Ro + 3.0]
+        zc = Ro + 6.0
+        hw = (abs(ys[0]) + Ro) if mode == "guided" else Ro * 0.7
+        for y in ys:
+            if piston:
+                _barrel(b, y, zc, 0.0, Lb, Rb, Ro, rr, tc, c)
+            else:
+                _barrel(b, y, zc, 0.0, Lb, Rb_, Ro, rr, tc, c, front=False)
+        x1b = Lb + (tc if piston else 0.0)
+        b.append(("box", ([-tc, -hw, c], [x1b, hw, zc - Ro + 1.0])))          # foot, sits in the pocket
+        if mode == "guided":
+            b.append(("box", ([-tc, -(abs(ys[0]) - Ro + 0.5), zc - 2], [x1b, abs(ys[0]) - Ro + 0.5, zc + 2])))   # web
+        _pocket(g, -tc, x1b, hw, c=c)
+        g.append(("box", ([-tc - 40, -80, -12], [x1b + S + 120, 80, 0])))   # plate
+        tip0 = x1b + 15.0                                   # rod tip when fully back
+        for y in ys:
+            _rod(r, y, zc, s0, Lp, Rb - c, rr, tip0 + s0)
+        if mode == "guided":
+            r.append(("box", ([tip0 + s0, -(abs(ys[0]) + Ro), zc - Ro], [tip0 + s0 + 12, abs(ys[0]) + Ro, zc + Ro])))
+        else:
+            # rod end block in a slot of the plate: it keeps the rod from turning
+            r.append(("box", ([tip0 + s0, -15, c], [tip0 + s0 + 20, 15, zc + 15])))
+            g.append(("box", ([x1b + 8, 15 + c, 0], [x1b + S + 100, 15 + c + 8, 20])))
+            g.append(("box", ([x1b + 8, -15 - c - 8, 0], [x1b + S + 100, -15 - c, 20])))
+        P = [x1b / 2, 0, zc]
+    else:
+        B, W, H = S + 2.0 * D + 40.0, 2.0 * D + 10.0, D + 20.0
+        T = B + S
+        b.append(("box", ([0, -W / 2, c], [B, W / 2, H])))
+        _pocket(g, 0.0, B, W / 2, c=c)
+        g.append(("box", ([-S - 40, -W, -12], [B + S + 40, W, 0])))
+        a = -S + s0
+        r.append(("box", ([a, -W / 2, H + c], [a + T, W / 2, H + c + 8])))                 # table
+        for sy in (1, -1):                                                                  # skirts on the sides
+            y0, y1 = (W / 2 + c, W / 2 + c + 4) if sy > 0 else (-W / 2 - c - 4, -W / 2 - c)
+            r.append(("box", ([a, y0, H - 10], [a + T, y1, H + c + 8])))
+        r.append(("box", ([a + T, -W / 2, H - 15], [a + T + 8, W / 2, H + c + 8])))         # front end plate
+        r.append(("box", ([a - 8, -W / 2, H - 15], [a, W / 2, H + c])))                     # rear stopper
+        P = [B / 2, 0, H]
+    case.truth["joints"].append({"type": "P", "a": "body", "b": "rod", "p": P, "d": [1, 0, 0]})
+    need_power = names == "named" or mode != "slide"
+    src = "型號行程" if names == "named" else ("幾何估計" if mode == "rod_plain" else None)
+    case.truth.update(dof=1, input=("body", "rod", [1, 0, 0]), kind="cylinder", limits=(-s0, S - s0),
+                      params=dict(D=D, S=S, s0=s0, model=model, power=need_power, src=src))
+    return case
+
+
+FAMILIES["cylinder"] = cylinder

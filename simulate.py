@@ -1127,11 +1127,23 @@ class Sweeper:
         self.skip_pairs = set()
         for a_, b_ in self.A.get("ignore_pairs", []):         # the user said this stop is not there
             self.skip_pairs |= {(int(a_), int(b_)), (int(b_), int(a_))}
+        # (only the parts fitted into each other round: a slide cylinder's table runs into the body's end, that
+        #  stop is real; a rod's stroke ends come from the piston's place in the bore, cylinders.geometry)
         for jj in self.js:
             if jj["kind"] == "P" and "cylinder" in jj.get("label", ""):
                 ga = [x for x in self.A["groups"][jj["g1"]] if x < self.N]
                 gb = [x for x in self.A["groups"][jj["g2"]] if x < self.N]
-                self.skip_pairs |= {(a, b) for a in ga for b in gb} | {(b, a) for a in ga for b in gb}
+                round_ = set()
+                for key in jj.get("keys", []):
+                    c_ = self.res.get(key) if len(key) == 2 else None
+                    if c_ is None:
+                        continue
+                    ki = [self.L.mesh[self.L.inst[key[0]][2]][2][f]["kind"] for f in c_["faces_i"]] if key[0] < self.N else []
+                    kj = [self.L.mesh[self.L.inst[key[1]][2]][2][f]["kind"] for f in c_["faces_j"]] if key[1] < self.N else []
+                    if "cylinder" in ki and "cylinder" in kj:
+                        round_ |= {(int(key[0]), int(key[1])), (int(key[1]), int(key[0]))}
+                if round_ or not jj.get("keys"):
+                    self.skip_pairs |= ({(a, b) for a in ga for b in gb} | {(b, a) for a in ga for b in gb}) if not jj.get("keys") else round_
         # belts: drawn in one position they cannot follow the motion, but the bodies a belt runs over or is
         # clamped to (pulleys, idlers, the carriage it pulls) move together with it.  Those bodies never count
         # as hitting the belt; anything else that runs into a belt does (a bed rising into the belt path).

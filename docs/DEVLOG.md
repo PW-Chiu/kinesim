@@ -6,6 +6,32 @@ Newest first. Version numbers are the GitHub releases (from v1.0.0); the interna
 
 ---
 
+## v1.4.0 (internal v39.0) — 2026-12-09: air cylinders, filling machines
+
+Air cylinders are now known by model number or by shape, with their real stroke. The work was then tested on two public filling-machine models: a CATIA line with Festo cylinders, and a student capping machine.
+
+- **Air cylinders:**
+  - model numbers of AirTAC, CKD, Festo and some SMC series, both naming styles (`SC63X300S`, `SCA2-00-63B-300`, `DSBC-50-50-PPSA`); plain, guided (twin rod) and slide-table cylinders;
+  - without a model number, a rod in a blind bore that comes out of the body at one end only is a cylinder;
+  - the stroke window stands on the piston: back until it meets the rear cover, out until it meets the front cover. With a model number the catalogue stroke is used from there; with neither a name nor a piston it is an estimate, marked as one;
+  - a slide table's own end stops are now seen (only round fits of a cylinder are left out of the collision test).
+- **Reading STEP files:**
+  - CATIA AP203 files (their parts were not read at all);
+  - surfaces of linear extrusion and of revolution, written as the exact NURBS surface;
+  - solids with voids (their outer shell);
+  - in a CATIA file, solids of one part lying 10 mm or more apart are cut into separate bodies (CATIA writes whole sub-assemblies as one part).
+- **Filling lines:**
+  - bottles, jars, cans and vials (瓶, 罐, Turkish şişe) are workpieces; on a line with bottles, so are caps and lids;
+  - parts on a cylinder's rod end that touch only the rod (a lock nut, a push head, a gripper on its adapter plate) ride with the rod;
+  - a loose part is never attached to a workpiece, and a floating bracket with a whole cylinder hangs on by the bracket, so the cylinder keeps its stroke;
+  - a slide counts as a cylinder stroke only when the cylinder is at that contact, not anywhere in the group;
+  - a motor's rotor running through a "board" housing is not soldered to it.
+- **Benchmark:** 360/360 pass (312 before, plus 48 cylinder cases: rod, rod drawn without a piston, guided, slide table; AirTAC / CKD model numbers or none). The 2,130-part production-line model gives the same 116 results as before.
+- **Limit:** a frame drawn floating (a gap to its base and no contact) cannot be placed; KineSim treats it as movable.
+- Cached analyses are redone once after the update (geometry and analysis versions bumped).
+
+---
+
 ## v1.3.0 (internal v38.0) — 2026-12-08: cams
 
 A cam turning on a pin and its follower are now recognised as a cam pair. Before, their line contact was read as two parts resting on each other, and R8 bolted the follower to the cam.

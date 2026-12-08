@@ -125,7 +125,7 @@ python app.py                                                      # 瀏覽器�
 
 - **接觸 → 自由度**：每個接觸點 (p, n) 給一條限制 n·(v + ω×p) = 0；整組疊成矩陣做 SVD，零空間就是允許的相對運動
   （旋轉／滑動／圓柱／平面／球面／固定）。這是螺旋理論，不需要訓練資料。
-- **設計意圖規則**：螺絲鎖固、軸承配合、氣缸缸筒與活塞桿、同軸同徑孔推定銷軸、平放接觸＝螺絲鎖固……
+- **設計意圖規則**：螺絲鎖固、軸承配合、氣缸缸筒與活塞桿（依型號辨識亞德客、CKD、Festo 與部分 SMC 的一般／導桿／滑台氣缸；沒有型號時依形狀：活塞桿插在盲孔缸筒裡。行程優先用型號，其次看活塞在缸筒內能走多遠，都沒有就估計並標示）、同軸同徑孔推定銷軸、平放接觸＝螺絲鎖固……
   把幾何上「可以動」但設計上不會動的接觸處理掉（規則清單見 [docs/DEVLOG.zh-TW.md](docs/DEVLOG.zh-TW.md)）。
 - **驅動傳遞**：自由度只代表「能動」。從馬達、氣缸出發，沿皮帶、螺桿、齒輪、連桿往下傳，只有被帶動的部件才會動。
 - **運動求解**：固定比例的機構用指數積（product of exponentials）封閉解直接算姿態；其他用中點積分＋牛頓漂移修正，
@@ -139,7 +139,7 @@ python app.py                                                      # 瀏覽器�
 | 檔案 | 內容 |
 |---|---|
 | `step_reader.py` | 自寫 STEP (ISO 10303-21) 解析器、組立樹、座標轉換 |
-| `step_mesh.py` | 自寫 B-Rep 網格化：平面／圓柱／圓錐／球／環面／NURBS＋修剪邊界 |
+| `step_mesh.py` | 自寫 B-Rep 網格化：平面／圓柱／圓錐／球／環面／NURBS／拉伸面與旋轉面＋修剪邊界 |
 | `layout.py`, `analyze_layout.py` | 接觸偵測、設計意圖規則、剛體群組、關節 |
 | `fasteners.py`, `multibody.py`, `workpiece.py` | 螺絲螺帽、一個零件內含多個實體、工件判斷 |
 | `mechanism.py` | 關節約束、整體自由度、網格加速碰撞 |
@@ -158,17 +158,18 @@ python app.py                                                      # 瀏覽器�
 ## 測試
 
 ```bash
-python bench/run_bench.py four_bar,slider_crank,hinge_stop,slider_stop,cylinder_lever,lead_screw,cam_follower,cam_roller,cam_profile,cam_profile_roller 3
+python bench/run_bench.py four_bar,slider_crank,hinge_stop,slider_stop,cylinder_lever,lead_screw,cam_follower,cam_roller,cam_profile,cam_profile_roller,cylinder 3
 ```
 每個案例：程式產生機構 → 寫成真正的 STEP → 完整流程 → 與理論解比對
-（四連桿 Freudenstein、曲柄滑塊閉合解、擋塊接觸角、氣缸餘弦定律、螺桿滑台 導程 × 圈數、偏心輪凸輪升程閉合解、任意外形（B-spline）凸輪依精確曲線算出的升程）。
+（四連桿 Freudenstein、曲柄滑塊閉合解、擋塊接觸角、氣缸餘弦定律、螺桿滑台 導程 × 圈數、偏心輪凸輪升程閉合解、任意外形（B-spline）凸輪依精確曲線算出的升程、氣缸的行程範圍與行程來源、是否被當成驅動源）。
 隨機變化尺寸、整體旋轉、零件原點、間隙、銷軸畫法、零件名稱有無意義。
 
-目前結果：**312 / 312 通過**，運動誤差 < 1e-8（任意外形凸輪 < 1e-4 mm），干涉極限誤差 ≤ 0.072 mm／°。詳見 [bench/README.zh-TW.md](bench/README.zh-TW.md)。
+目前結果：**360 / 360 通過**，運動誤差 < 1e-8（任意外形凸輪 < 1e-4 mm），干涉極限誤差 ≤ 0.072 mm／°。詳見 [bench/README.zh-TW.md](bench/README.zh-TW.md)。
 
 ## 目前限制
 - 開發階段，規則仍在調整，結果請當參考並人工確認標示「待確認」的關節。
-- 接觸是雙向限制：無法單靠幾何分辨「放在上面」與「被夾住」，需要工件名稱或手動修正。
+- 接觸是雙向限制：無法單靠幾何分辨「放在上面」與「被夾住」，需要工件名稱或手動修正。名稱含桶、瓶、罐（bottle、jar、can、vial，土耳其文 şişe）的零件視為工件；有瓶子的產線上，瓶蓋（cap、lid、瓶蓋）也是工件。
+- 模型本身畫成懸空（機架與底座之間有間隙、沒有任何接觸）的部分，KineSim 無法判斷它固定在哪裡，會把它當成可動件。
 - 凸輪：支援繞銷軸轉動的盤形凸輪，包括偏心輪（圓形）和任意外形（B-spline 側面），從動件可為平底、滾子、刀口。溝槽凸輪、圓柱凸輪，以及外形由許多小面拼成的凸輪還不會辨識。齒輪只處理固定比例。
 - 桌面視窗目前只在 Windows 上完整測試。
 

@@ -17,7 +17,7 @@ import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-APP_VERSION = "1.3.0"                                         # the GitHub release this code is (shown bottom right)
+APP_VERSION = "1.4.0"                                         # the GitHub release this code is (shown bottom right)
 RES = getattr(sys, "_MEIPASS", HERE)                         # bundled resources (PyInstaller) or source folder
 _base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else HERE
 JOBS = os.environ.get("KINESIM_JOBS") or os.path.join(_base, "jobs")
@@ -393,8 +393,10 @@ def run_job(jid):
 
 
 # results of an earlier job on the same file are reused; bump these when the code that makes them changes
-GEOMETRY_VER = "4"          # leaves / meshes / contacts  (3: STEP length unit read, files in m / inch; 4: \X2\ names keep CJK)
-ANALYSIS_VER = "46"         # mechanism recognition and sweeps (46: cam pairs, lead screw R6 / R11)
+GEOMETRY_VER = "5"          # leaves / meshes / contacts  (3: STEP length unit read, files in m / inch; 4: \X2\ names keep CJK;
+                            # 5: CATIA AP203 parts, swept surfaces, solids apart in one part cut apart)
+ANALYSIS_VER = "48"         # mechanism recognition and sweeps (46: cam pairs, lead screw R6 / R11; 47: cylinders;
+                            # 48: Festo, bottles as workpieces, rod-end parts)
 GEOMETRY_FILES = ("leaves.pkl", "meshes.pkl", "contacts.pkl")
 ANALYSIS_FILES = ("assessment.pkl", "assessment_meta.pkl", "assess_prep.pkl")
 

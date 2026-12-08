@@ -193,6 +193,28 @@ def run_case(family, seed, names, mode, c, quiet=True):
                 if DEBUG:
                     print("cam", sgn, k, round(acc, 2), round(lift, 5), round(want, 5), round(lift - want, 5))
         out["kin_err"], out["kin_unit"], out["turned_deg"] = worst, "mm", turned
+    elif truth["kind"] == "cylinder":
+        # the whole assessment as the app runs it: the cylinder's record must give the travel window, name
+        # where the stroke came from and say the slide is driven
+        import assess
+        with contextlib.redirect_stdout(io.StringIO()):
+            recs = assess.assess(wd, log=lambda *a: None, workers=1)[0]
+        prm = truth["params"]
+        u = np.asarray(truth["joints"][0]["d_w"])
+        rec = next((r_ for r_ in recs if set(r_.get("drv_groups", [])) == {gi, go}), None)
+        if rec is None:
+            out["kin_fail"] = "no record for the cylinder"
+            return out
+        k_ = float(np.asarray(rec["axis"]) @ u) * (1 if rec["drv_groups"][1] == go else -1)
+        got = sorted([rec["minus"] * k_, rec["plus"] * k_])
+        lo_t, hi_t = truth["limits"]
+        out["limit_meas"], out["limit_true"] = [round(x, 2) for x in got], [round(lo_t, 2), round(hi_t, 2)]
+        out["limit_err"] = max(abs(got[0] - lo_t), abs(got[1] - hi_t))
+        out["tested"] = rec.get("tested")
+        out["powered"] = (rec.get("drive") or {}).get("powered")
+        out["src_ok"] = prm["src"] is None or prm["src"] in str(rec.get("tested"))
+        out["power_ok"] = (not prm["power"]) or out["powered"] is True
+        out["kin_err"], out["kin_unit"], out["turned_deg"] = 0.0, "mm", 360.0
     elif truth["kind"] == "screw":
         # turn the screw both ways; the carriage must travel lead x turns along the screw (either hand: the
         # thread is not modelled, so only the size of the ratio is checked, and it must not change sign)
@@ -255,7 +277,8 @@ if __name__ == "__main__":
     seeds = range(int(sys.argv[2]) if len(sys.argv) > 2 else 2)
     results = []
     for fam in fams:
-        modes = {"slider_stop": ["-"], "lead_screw": ["integrated", "separate"]}.get(fam, ["integrated", "separate", "missing"])
+        modes = {"slider_stop": ["-"], "lead_screw": ["integrated", "separate"],
+                 "cylinder": ["rod", "rod_plain", "guided", "slide"]}.get(fam, ["integrated", "separate", "missing"])
         # a lead screw is only known by its name (an anonymous one is a plain shaft and the table a free slide)
         for names in (("named",) if fam == "lead_screw" else ("named", "anon")):
             for mode in modes:

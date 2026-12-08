@@ -128,6 +128,10 @@ class LockedSweeper(Sweeper):
 
 
 def stroke_of(names):
+    import cylinders
+    st = cylinders.stroke_of(names)
+    if st:
+        return st
     for n in names:
         mm = STROKE.search(n)
         if mm and 0 < float(mm.group(2)) <= 3000:            # "50x100100" (suffix glued on) is not a stroke
@@ -1199,6 +1203,10 @@ def _sweep_driver(L, A, res, m, mi, drivers, di, cache):
             [L.names[x] for g in (drv["g1"], drv["g2"]) for x in A["groups"][g] if x < N]) or stroke_of(names))
         step = 2.0
         rng = stroke if stroke else 300.0
+        cg = drv.get("cyl_geo") if not stroke and m.get("source") != "keyframe" else None
+        if cg:
+            # a cylinder known by its shape: sweep a little past the estimated travel each way
+            rng = max(cg["retract"], cg["extend"]) + 20.0
         # a whole gantry (hundreds of thousands of triangles) over a long unknown travel: 5 mm steps (the
         # end point is still found to 0.2 mm by bisection); small slides keep 2 mm
         ntri = sum(len(S.geo[g][0]) for g in S.geo) if getattr(S, "geo", None) else 0
@@ -1238,6 +1246,8 @@ def _sweep_driver(L, A, res, m, mi, drivers, di, cache):
         return dict(mech=mi, driver=drv["label"], status="error", note=repr(e)[:120], parts=summ(names)), None
     rec = classify(L, A, m, drv, out, names, rng, stroke)
     rec.update(mech=mi, copies=1, sweep_s=round(time.time() - ts, 1), reused=False)
+    if drv["kind"] == "P" and drv.get("cyl_geo") and m.get("source") != "keyframe":
+        geo_stroke(S, m, drv, out, rec, stroke)
     tmo = [k for k in "+-" if isinstance(out.get(k), dict) and out[k].get("reason") == "timeout"]
     if tmo:
         u_ = "°" if drv["kind"] == "R" else " mm"
@@ -1245,6 +1255,7 @@ def _sweep_driver(L, A, res, m, mi, drivers, di, cache):
             f"{out[k]['limit']:+.1f}{u_}" for k in tmo)
     rec.update(base)
     rec.pop("hit_pose", None)
+    placed = rec.pop("_placed", False)
     lo_, hi_ = rec["minus"], rec["plus"]
     if drv["kind"] == "R" and rec["status"] == "free":
         lo_, hi_ = 0.0, 360.0
@@ -1285,7 +1296,7 @@ def _sweep_driver(L, A, res, m, mi, drivers, di, cache):
         ends = [k for k in "+-" if out[k]["reason"] == "hit" and (out[k]["limit"] > 0) == (endstop_sign > 0)]
         if not ends and rec["status"] != "free":
             rec["status"], rec["note"] = "free", "行程內無干涉" + "".join("；" + x for x in rec["note"].split("；")[1:] if not x.startswith("可動範圍"))
-    elif drv["kind"] != "R" and stroke and m.get("source") != "keyframe" and hi_ - lo_ > stroke + 1e-6:
+    elif drv["kind"] != "R" and stroke and m.get("source") != "keyframe" and hi_ - lo_ > stroke + 0.05 and not placed:
         # a cylinder travels its stroke in total, not +-stroke around the CAD pose: anchor the window on a
         # real stop (a hit or a landing) and keep its length equal to the stroke
         mo, po = out["-"], out["+"]
@@ -1412,6 +1423,52 @@ def sweep_both(S, step, rng, kind):
             poses, s = newp, s + ds
         out["+" if sgn > 0 else "-"] = res_ or {"limit": s, "reason": "free"}
     return out
+
+
+def geo_stroke(S, m, drv, out, rec, stroke=None):
+    """where a cylinder's rod can go from the pose as drawn (cylinders.geometry): back until the piston (or the
+    rod's end) meets the rear cover, out until the piston meets the front cover; with a model number the
+    stroke is the catalogue's and only its start comes from the piston's place.  An end the sweep found no
+    stop at is cut there; without a model number or a piston the result is marked as an estimate."""
+    cg = drv["cyl_geo"]
+    if stroke:
+        if cg["retract"] > stroke + 1.0:
+            return                                # the rod's end does not fit this stroke: nothing to place it by
+        cg = dict(cg, extend=max(0.0, stroke - cg["retract"]))
+    gb, gr = cg["barrel"], cg["rod"]
+    rr = S.step({g: (np.eye(3), np.zeros(3)) for g in m["groups"]}, 1.0)
+    if rr is None or gb not in rr[0] or gr not in rr[0]:
+        return
+    k_ = float((rr[0][gr][1] - rr[0][gb][1]) @ np.asarray(cg["d"], float))
+    if abs(k_) < 1e-6:
+        return
+    ext_s, ret_s = cg["extend"] / abs(k_), cg["retract"] / abs(k_)
+    side_ext = "+" if k_ > 0 else "-"
+    real_hits = 0
+    for side, cap in ((side_ext, ext_s), ("-" if side_ext == "+" else "+", ret_s)):
+        o = out[side]
+        key = "plus" if side == "+" else "minus"
+        if o["reason"] == "hit" and abs(o["limit"]) <= cap + 0.5:
+            real_hits += 1                    # a stop (piston on a cover, a part in the way) inside the travel
+            continue
+        if o.get("release"):
+            continue
+        v = rec[key]
+        rec[key] = round(min(v, cap) if side == "+" else max(v, -cap), 2)
+    if not real_hits and rec.get("status") not in (None, "free"):
+        rec["status"], rec["note"] = "free", "行程內無干涉"
+        rec.pop("with", None)
+        rec.pop("hit_inst", None)
+    span = rec["plus"] - rec["minus"]
+    rec["_placed"] = True                             # the window stands on the piston: not centred again later
+    if stroke:
+        rec["note"] = (rec.get("note") or "") + f"；型號行程 {stroke:.0f} mm，依活塞桿在缸筒內的位置定位於 {rec['minus']:.1f} ～ {rec['plus']:.1f} mm"
+    elif cg.get("piston"):
+        rec["tested"] = f"{span:.0f} mm（依活塞與缸筒）"
+        rec["note"] = (rec.get("note") or "") + f"；行程由活塞在缸筒內可走的距離得出 {span:.0f} mm（{rec['minus']:.1f} ～ {rec['plus']:.1f} mm）"
+    else:
+        rec["tested"] = f"{span:.0f} mm（幾何估計）"
+        rec["note"] = (rec.get("note") or "") + f"；行程依缸筒與活塞桿形狀估計約 {span:.0f} mm（{rec['minus']:.1f} ～ {rec['plus']:.1f} mm）"
 
 
 def classify(L, A, m, drv, out, names, rng, stroke):

@@ -49,7 +49,7 @@ def stage_parse_mesh(step_path, wd, progress=None):
 
         def cost(rep):                                # number of faces: the big parts start first
             try:
-                return sum(len(s.args(s.args(it)[1])[1]) for it in s.args(rep)[1] if s.type(it) == "MANIFOLD_SOLID_BREP")
+                return sum(len(s.args(s.args(it)[1])[1]) for it in s.args(rep)[1] if s.type(it) in ("MANIFOLD_SOLID_BREP", "BREP_WITH_VOIDS"))
             except Exception:
                 return 0
         order = sorted(reps, key=cost, reverse=True)
@@ -76,7 +76,14 @@ def stage_parse_mesh(step_path, wd, progress=None):
         stats = m.stats
     # parts that are small assemblies (print-in-place hinges, motors, fans) -> one body per rigid piece
     import multibody
-    out, leaves2, nsplit = multibody.split(out, leaves, log=print)
+    # CATIA writes a whole sub-assembly as one part: its bodies far apart are separate bodies there (in a
+    # SolidWorks multi-body part they are meant as one: a mirrored pair of cover plates)
+    try:
+        with open(step_path, "rb") as fh_:
+            catia = b"CATIA" in fh_.read(4096).upper()
+    except OSError:
+        catia = False
+    out, leaves2, nsplit = multibody.split(out, leaves, log=print, apart=catia)
     if nsplit:
         pickle.dump(leaves2, open(f"{wd}/leaves.pkl", "wb"))
     pickle.dump(out, open(f"{wd}/meshes.pkl", "wb"))

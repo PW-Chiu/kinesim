@@ -31,3 +31,6 @@ roller_hypotheses.py
 static_interference.py
 .claude/
 kinesim_settings.json
+
+# public models downloaded for testing (third-party licences: never commit)
+testmodels/

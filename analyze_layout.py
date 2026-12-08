@@ -11,9 +11,11 @@ from mechanism import UF, FASTENER, BEARING, mobility
 import fasteners
 import multibody
 import cams
+import cylinders
 
 CYL_BARREL = re.compile(r"(SC\d+X\d+_c|SC\d+X\d+(?!.*_r)|_SC\d+X\d+_c)", re.I)
-CYL_ROD = re.compile(r"-rod|_r$|\)_r", re.I)
+_MOTOR_NAME = re.compile(r"motor|马达|馬達|电机|電機|stepper|步进|步進|servo|伺服", re.I)
+CYL_ROD = re.compile(r"-rod|_r$|\)_r|[-_]KS\)|_\(K\)", re.I)   # KS / K: Festo Kolbenstange (piston rod)
 DEBUG_ES = False
 SLIDE_HINT = re.compile(r"导轨|導軌|滑轨|滑軌|滑块|滑塊|guide|slide|rail|linear", re.I)
 GUIDED_CYL = re.compile(r"TCL|TC-L|MGP|MGQ|CXS|TN\d|TDA|STM|气缸|氣缸|cylinder", re.I)
@@ -495,7 +497,7 @@ def analyze(L, res, log=print, overrides=None):
             near = near[np.argsort(np.linalg.norm(np.clip(cx, L.lo[near], L.hi[near]) - cx, axis=1))]
         for i in near[:40]:
             i = int(i)
-            if i == x or flex_name(i) or uf.f(i) == uf.f(x):      # (not its own duplicate drawing)
+            if i == x or flex_name(i) or uf.f(i) == uf.f(x) or WORKPIECE.search(names[i]):   # (not its own duplicate drawing, not the product)
                 continue
             Ti, Ti_lo, Ti_hi = L._tris_box(i)
             k_ = np.all((Ti_hi >= L.lo[x] - 3) & (Ti_lo <= L.hi[x] + 3), axis=1)
@@ -537,25 +539,89 @@ def analyze(L, res, log=print, overrides=None):
         lo_ = L.lo[comp].min(0)
         hi_ = L.hi[comp].max(0)
         near = [int(i) for i in np.nonzero(np.all((L.lo[:N] <= hi_ + 6) & (L.hi[:N] >= lo_ - 6), axis=1))[0]
-                if int(i) not in comp and not flex_name(int(i))]
+                if int(i) not in comp and not flex_name(int(i)) and not WORKPIECE.search(names[int(i)])]
         near = [i for i in near if np.all((L.lo[i] <= hi_ + 6) & (L.hi[i] >= lo_ - 6))]
-        Vx = np.unique(np.round(np.vstack([L.world_tris(q).reshape(-1, 3) for q in comp]), 3), axis=0)
-        if len(Vx) > 300:
-            Vx = Vx[np.linspace(0, len(Vx) - 1, 300).astype(int)]
-        best, bd = None, 6.0                          # drawn with a little clearance (a fan in its duct)
+        # the cluster hangs on through the member nearest its neighbour; inside it the contacts keep their own
+        # rules (a stopper cylinder drawn floating with its bracket keeps its stroke).  A rod is not that member:
+        # its tip reaches out to the product, the bracket is what is bolted on
+        rodlike = lambda q: bool(CYL_ROD.search(names[q]) or re.search(r"\brod\b|活塞杆|活塞桿|piston", names[q], re.I))
+        hold = [q for q in comp if not rodlike(q)] or comp
+        # a whole cylinder in the cluster (its body and its rod), not a rod nut named after its cylinder
+        has_cyl = any(rodlike(q) for q in comp) and any(cylinders.named(names[q]) and not rodlike(q)
+                                                         and not FASTENER.search(names[q]) for q in comp)
+        Vq = {}
+        for q in hold:
+            v_ = np.unique(np.round(L.world_tris(q).reshape(-1, 3), 3), axis=0)
+            Vq[q] = v_[np.linspace(0, len(v_) - 1, 300).astype(int)] if len(v_) > 300 else v_
+        best, bd, bq = None, 6.0, None                # drawn with a little clearance (a fan in its duct)
         for i in near[:60]:
             Ti, Ti_lo, Ti_hi = L._tris_box(i)
             k_ = np.all((Ti_hi >= lo_ - 6) & (Ti_lo <= hi_ + 6), axis=1)
             if k_.any():
-                d_ = _pt_tri(Vx, Ti[k_][:1500], bd)
-                if d_ < bd:
-                    best, bd = i, d_
+                for q in hold:
+                    d_ = _pt_tri(Vq[q], Ti[k_][:1500], bd)
+                    if d_ < bd:
+                        best, bd, bq = i, d_, q
         if best is not None and uf.f(best) != base_root:
-            for q in comp:
-                U("R1 loose part held by neighbour", q, best)
+            if len(comp) > 1 and has_cyl:
+                U("R1 loose part held by neighbour", bq, best)
+            else:
+                for q in comp:
+                    U("R1 loose part held by neighbour", q, best)
             loose += 1
             if __import__("os").environ.get("KS_DBG"):
                 print("CLUSTER", [names[q] for q in comp], "->", names[best], round(bd, 2))
+    # R1 rod end: parts on a cylinder's rod end that touch nothing but the rod and each other (a lock nut on
+    # the thread, a push head, a gripper on its adapter plate drawn 1.4 mm off the rod) ride with the rod.  Without it, it stood in the rod's way as a part of
+    # the frame (a lock nut is a fastener without a screw, so nothing else picks it up)
+    nbr_ = collections.defaultdict(set)
+    for a, b in res:
+        if a < N and b < N:
+            nbr_[a].add(b)
+            nbr_[b].add(a)
+    rods_ = [x for x in range(N) if CYL_ROD.search(names[x])]
+    for r_ in rods_:
+        Tr, Tr_lo, Tr_hi = L._tris_box(r_)
+        cand = np.nonzero(np.all((L.lo[:N] <= L.hi[r_] + 2) & (L.hi[:N] >= L.lo[r_] - 2), axis=1))[0]
+        done_ = set()
+        for x in map(int, cand):
+            if x in done_ or x == r_ or uf.f(x) == uf.f(r_) or uf.f(x) == base_root or flex_name(x)                     or WORKPIECE.search(names[x]) or cylinders.named(names[x]):
+                continue
+            # the parts held together with x by contact (a gripper on its adapter plate), workpieces aside
+            comp, st_ = {x}, [x]
+            while st_ and len(comp) <= 20:
+                for o in nbr_[st_.pop()]:
+                    if o not in comp and o != r_ and not WORKPIECE.search(names[o]) and o not in rods_:
+                        comp.add(o)
+                        st_.append(o)
+            if len(comp) <= 20:
+                done_ |= comp                         # (a flood cut short is no group: its parts are tried again)
+            if len(comp) > 20 or any(uf.f(q) == base_root or uf.f(q) == uf.f(r_) or flex_name(q) for q in comp):
+                continue
+            if any(cylinders.named(names[q]) for q in comp):
+                continue
+            touch_ = any(r_ in nbr_[q] for q in comp)
+            if not touch_:                            # drawn a little off the rod's end (an adapter plate)
+                lo_c, hi_c = L.lo[list(comp)].min(0), L.hi[list(comp)].max(0)
+                k_ = np.all((Tr_hi >= lo_c - 2) & (Tr_lo <= hi_c + 2), axis=1)
+                if not k_.any():
+                    continue
+                dmin = 2.0
+                vr = np.unique(np.round(Tr[k_].reshape(-1, 3), 3), axis=0)
+                vr = vr[np.linspace(0, len(vr) - 1, min(len(vr), 400)).astype(int)]
+                for q in comp:
+                    if np.all((L.lo[q] <= L.hi[r_] + 2) & (L.hi[q] >= L.lo[r_] - 2)):
+                        Tq, Tq_lo, Tq_hi = L._tris_box(q)
+                        vq = np.unique(np.round(Tq.reshape(-1, 3), 3), axis=0)
+                        vq = vq[np.linspace(0, len(vq) - 1, min(len(vq), 400)).astype(int)]
+                        kq = np.all((Tq_hi >= L.lo[r_] - 2) & (Tq_lo <= L.hi[r_] + 2), axis=1)
+                        # both ways: a thread end sunk in a solid plug is near the plug's face, not its corners
+                        dmin = min(dmin, _pt_tri(vq, Tr[k_][:3000], dmin), _pt_tri(vr, Tq[kq][:3000], dmin))
+                if dmin >= 2.0:
+                    continue
+            for q in comp:
+                U("R1 part on a cylinder rod end", q, r_)
+            loose += 1
     if loose:
         log(f"loose parts attached to their neighbour: {loose}")
     # R1 soldered: electronic components sit soldered / pressed on their board (a header pin in its plated
@@ -569,7 +635,8 @@ def analyze(L, res, log=print, overrides=None):
             pa, pb = bool(EPIN.search(names[a])), bool(EPIN.search(names[b]))
             ba, bb = bool(BOARD.search(names[a])), bool(BOARD.search(names[b]))
             # (a tiny part through a board: the terminal pins of a switch soldered on it)
-            tiny = lambda i: float(np.max(L.hi[i] - L.lo[i])) <= 12.0
+            # (not a motor's shaft or rotor running through a "command board" housing: that turns)
+            tiny = lambda i: float(np.max(L.hi[i] - L.lo[i])) <= 12.0 and not _MOTOR_NAME.search(names[i])
             if (ea and not flex_name(b)) or (eb and not flex_name(a)) or ((pa or pb) and (ea or eb or ba or bb)) \
                     or (ba and tiny(b) and not flex_name(b)) or (bb and tiny(a) and not flex_name(a)):
                 soldered += U("R1 soldered", a, b)
@@ -1014,7 +1081,7 @@ def analyze(L, res, log=print, overrides=None):
             # a linear bearing touching the rod rides on it, even drawn at the end of its stroke
             rides = any(LIN_BEARING.search(node_name[n_]) for k in j.get("keys", []) for n_ in k[:2] if n_ != x)
             (ends if (a_.min() < lo_ + 2.0 or a_.max() > hi_ - 2.0) and not rides else mid).append(j)
-        cylg = lambda g_: any(GUIDED_CYL.search(node_name[y]) or CYL_BARREL.search(node_name[y])
+        cylg = lambda g_: any(GUIDED_CYL.search(node_name[y]) or CYL_BARREL.search(node_name[y]) or cylinders.named(node_name[y])
                               for y in range(NN) if uf.f(y) == g_)
         if any(cylg(uf.f(j["g1"])) or cylg(uf.f(j["g2"])) for j in mine):
             continue                                        # a cylinder's piston rod: that slide is the stroke
@@ -1024,12 +1091,51 @@ def analyze(L, res, log=print, overrides=None):
                 suspect.append(("C/R→固定(導桿端部夾持)", [], []))
     rest = [j for j in rest if uf.f(j["g1"]) != uf.f(j["g2"])]
     gnames = collections.defaultdict(list)
+    gmem = collections.defaultdict(list)
     for x in range(NN):
         gnames[uf.f(x)].append(node_name[x])
+        gmem[uf.f(x)].append(x)
+
+    def cyl_axis(j, n1, n2):
+        """a part with a cylinder model number on either side and the joint running along that part"""
+        d_ = np.asarray(j["d"], float)
+        d_ = d_ / (np.linalg.norm(d_) + 1e-12)
+        p_ = np.asarray(j.get("p", np.zeros(3)), float)
+        # the cylinder must be at this contact: one of its parts, or lying along the slide right next to it.
+        # Elsewhere in the group it is not (the legs of a filling head, whose dosing cylinders ride on it,
+        # standing in holes of the table)
+        keyp = {int(x) for k in j.get("keys", ()) for x in k}
+        for g_ in (uf.f(j["g1"]), uf.f(j["g2"])):
+            for x_ in gmem[g_]:
+                # the body's name, not the rod's: a rod (SC-80x60-CB_r) threaded into a block of the frame is
+                # no stroke of its own
+                if x_ >= N or not cylinders.named(node_name[x_]) or CYL_ROD.search(node_name[x_])                         or re.search(r"(?<![a-z])rod(?![a-z])|活塞杆|活塞桿|piston", node_name[x_], re.I):
+                    continue
+                at_ = x_ in keyp
+                if j["kind"] == "P" and at_:
+                    return True
+                if not at_ and not np.all((L.lo[x_] - 5 <= p_) & (p_ <= L.hi[x_] + 5)):
+                    continue
+                V_ = L.world_tris(x_).reshape(-1, 3)
+                ax_, el_ = cylinders.long_axis(V_)
+                if el_ > 1.15 and abs(ax_ @ d_) > 0.9:
+                    return True
+        return False
+
+    def cyl_geo(j):
+        try:
+            g_ = cylinders.geometry(L, dict(N=N, uf=uf, groups=gmem), j, res)
+        except Exception:
+            return None
+        if g_ is None:
+            return None
+        g_["barrel"], g_["rod"] = uf.f(g_["barrel"]), uf.f(g_["rod"])
+        g_["d"] = g_["d"].tolist()
+        return g_
     for j in rest:
         n1, n2 = gnames[uf.f(j["g1"])], gnames[uf.f(j["g2"])]
         if j.get("endstop"):
-            cyl = any(GUIDED_CYL.search(n) for n in n1 + n2)
+            cyl = any(GUIDED_CYL.search(n) or cylinders.named(n) for n in n1 + n2)
             j["label"] = "氣壓缸 cylinder stroke（導桿型，CAD 畫在行程端點）" if cyl else "滑動副 prismatic（端面為行程端點）"
             kept.append(j)
             continue
@@ -1041,12 +1147,31 @@ def analyze(L, res, log=print, overrides=None):
         rod = any(CYL_ROD.search(n) for n in n1 + n2)
         if bar and rod and j["kind"] in ("C", "P", "R"):
             j["kind"], j["label"] = "P", "氣壓缸 cylinder stroke"   # R4: cylinder rod = stroke
+            cg = cyl_geo(j)
+            if cg is not None:
+                j["cyl_geo"] = cg                                  # where the piston is: anchors the stroke
             kept.append(j)
             continue
-        if j["kind"] == "C" and any(CLEVIS.search(n) for n in n1 + n2):
+        if j["kind"] == "C" and any(CLEVIS.search(n) for n in n1 + n2) and not cyl_axis(j, n1, n2):
             j["kind"], j["label"] = "R", "樞轉銷 pivot"         # R6 exception: cylinder mounting pivots
             kept.append(j)
             continue
+        # R4b: a cylinder by its model number (AirTAC, CKD, SMC ...) on either side, the slide along its body
+        if j["kind"] in ("C", "P") and cyl_axis(j, n1, n2):
+            j["kind"], j["label"] = "P", "氣壓缸 cylinder stroke"
+            cg = cyl_geo(j)
+            if cg is not None:
+                j["cyl_geo"] = cg
+            kept.append(j)
+            continue
+        # R4c: no name: a rod in a blind bore, out at one end only (cylinders.geometry)
+        if j["kind"] in ("C", "P") and not any(GUIDE.search(n) or LEAD_RE.search(n) for n in n1 + n2):
+            cg = cyl_geo(j)
+            if cg is not None:
+                j["kind"], j["label"] = "P", "氣壓缸 cylinder stroke（依形狀推定）"
+                j["cyl_geo"] = cg
+                kept.append(j)
+                continue
         if j["kind"] == "C" and not any(GUIDE.search(n) for n in n1 + n2):
             c_pending.append(j)                              # R6 (generic): decided later by loop membership
             continue

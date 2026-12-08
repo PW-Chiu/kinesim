@@ -3,7 +3,7 @@
 **English** | [繁體中文](README.zh-TW.md)
 
 ```bash
-python bench/run_bench.py four_bar,slider_crank,hinge_stop,slider_stop,cylinder_lever,lead_screw,cam_follower,cam_roller,cam_profile,cam_profile_roller 3   # 312 cases
+python bench/run_bench.py four_bar,slider_crank,hinge_stop,slider_stop,cylinder_lever,lead_screw,cam_follower,cam_roller,cam_profile,cam_profile_roller,cylinder 3   # 360 cases
 # results go to bench/out/ (set KINESIM_BENCH_DIR to change it)
 ```
 Each case runs end to end:
@@ -31,8 +31,17 @@ Each case randomizes:
 | Eccentric cam, roller follower | Roller centre y = e sin φ + √((R + r)² − e² cos² φ), one full turn each way |
 | Free-outline cam (B-spline side), flat follower | Face height = highest point of the turned outline (exact B-spline curve, 20 000 points), one full turn each way |
 | Free-outline cam, roller follower | Roller centre = max over the outline of y + √(r² − x²), one full turn each way |
+| Air cylinder: rod, rod without piston, guided (twin rod), slide table | Travel window (−s0, S − s0) from the drawn position s0 and stroke S; the record must name the stroke's source (model number, or an estimate for a rod without piston) and call the cylinder driven (an unnamed slide table is a plain slide) |
 
-Result (round 10): 312/312 pass. Kinematic error is below 1e-4 mm (free-outline cams), 1e-7 (eccentric cams) and 1e-8 (the rest), interference-limit error is at most 0.072°/mm, and axis error is at most 0.01°. A cam pair has no fixed axis, so only its presence is checked.
+Result (round 11): 360/360 pass. Kinematic error is below 1e-4 mm (free-outline cams), 1e-7 (eccentric cams) and 1e-8 (the rest), interference-limit error is at most 0.072°/mm, and axis error is at most 0.01°. A cam pair has no fixed axis, so only its presence is checked.
+
+## Round 11 (air cylinders)
+A new family runs the whole assessment, as the app does, on an air cylinder sitting in a pocket of a ground plate, drawn somewhere along its stroke: a rod cylinder (its rod end guided in a slot), the same drawn without a piston (a rod in a blind bore, as simplified CAD draws one), a twin-rod guided cylinder, and a slide table. Bodies carry AirTAC or CKD model numbers (SC63X100S, MAL, SI, TN, TCL, HLQ, HLH; SCA2-00-63B-100, CMK2, SSD-L, STG-M, STS-B, LCR, LCG), or no name at all. 48 cases. Problems found and fixed:
+1. **Only a few model numbers were read** (AirTAC SC / TCL and some SMC). AirTAC and CKD series are now read in both styles (`SC63X300S`, `SCA2-00-63B-300`), with the cylinder kind (rod, guided, slide), bore and stroke (`cylinders.py`).
+2. **A cylinder without a name was a plain slide**, not driven. A rod in a blind bore, coming out of the body at one end only and either holding a piston or reaching deep into the body, is now a cylinder (a guide rod passes through its bushing; a pin in a blind hole is short).
+3. **The stroke window was centred on the drawn pose**, because a rod is never tested against its own barrel. It is now placed by the piston: back until it meets the rear cover, out until it meets the front cover (exact plane faces: a round face's facets can run 0.75 mm past its edge). With a model number the catalogue stroke is used from there; with neither a name nor a piston it is an estimate (the rod keeps two diameters in the body), marked as one.
+4. **A slide table's own stops were never seen**: every pair of a cylinder's moving and fixed parts was left out of the collision test. Only round fits (rod in bore) are left out now; a table running into the body's end stops there.
+5. A rod named after its cylinder (`SC-80x60-CB_r`) threaded into a block of the frame is not read as a second stroke.
 
 ## Round 10 (free-outline cams)
 A cam whose side is one B-spline face (as CAD writes any cam that is not a circle) is now a cam pair too. The touching face must run along the pivot axis, the pivot must lie inside the outline, the contact must be a narrow band seen from the pivot, and the follower must lie outside. The outline is the cam's section across the pivot, refined to 0.1 mm steps and projected onto the exact B-spline surface, so the contact point follows the real curve and not the facets. Problems found and fixed:

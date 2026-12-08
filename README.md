@@ -129,7 +129,7 @@ Put an `overrides.json` file in the job folder to tell KineSim design intent it 
 - **Design-intent rules.** These rules handle contacts that could move geometrically but do not move by design. Examples:
   - screws clamp the parts they hold;
   - bearings are press-fitted;
-  - a cylinder barrel and its rod form a stroke;
+  - a cylinder barrel and its rod form a stroke: known by the model number (AirTAC, CKD, Festo and some SMC series; plain, guided and slide-table cylinders) or, without one, by its shape (a rod in a blind bore). The stroke comes from the model number, else from where the piston can go in the bore, else an estimate marked as one;
   - coaxial holes of the same size mean a pin left out of the CAD model;
   - parts lying flat against each other are bolted together.
 
@@ -150,7 +150,7 @@ Put an `overrides.json` file in the job folder to tell KineSim design intent it 
 | File | Contents |
 |---|---|
 | `step_reader.py` | STEP (ISO 10303-21) parser, assembly tree, placements |
-| `step_mesh.py` | B-Rep tessellator: plane / cylinder / cone / sphere / torus / NURBS with trimming |
+| `step_mesh.py` | B-Rep tessellator: plane / cylinder / cone / sphere / torus / NURBS / surfaces of extrusion and revolution, with trimming |
 | `layout.py`, `analyze_layout.py` | Contact detection, design-intent rules, rigid groups, joints |
 | `fasteners.py`, `multibody.py`, `workpiece.py` | Screws and nuts, parts made of several solids, workpiece detection |
 | `mechanism.py` | Joint constraints, global mobility, grid-accelerated collision |
@@ -169,7 +169,7 @@ Put an `overrides.json` file in the job folder to tell KineSim design intent it 
 ## Tests
 
 ```bash
-python bench/run_bench.py four_bar,slider_crank,hinge_stop,slider_stop,cylinder_lever,lead_screw,cam_follower,cam_roller,cam_profile,cam_profile_roller 3
+python bench/run_bench.py four_bar,slider_crank,hinge_stop,slider_stop,cylinder_lever,lead_screw,cam_follower,cam_roller,cam_profile,cam_profile_roller,cylinder 3
 ```
 Each case works like this:
 1. The benchmark generates a mechanism.
@@ -182,15 +182,17 @@ Each case works like this:
    - cylinder lever: law of cosines;
    - lead screw table: travel = lead × turns;
    - eccentric cam with flat or roller follower: closed-form lift;
-   - free-outline (B-spline) cam with flat or roller follower: lift from the exact B-spline curve.
+   - free-outline (B-spline) cam with flat or roller follower: lift from the exact B-spline curve;
+   - air cylinders (rod, rod drawn without a piston, guided, slide table; AirTAC / CKD model numbers or none): travel window, where the stroke came from, and whether it is seen as driven.
 
 Each run randomizes the size, overall rotation, part origins, clearance, how pins are drawn, and whether part names are meaningful.
 
-Current result: **312 / 312 cases pass**. Kinematic error is below 1e-8 (below 1e-4 mm for free-outline cams), and interference-limit error is at most 0.072 mm / °. See [bench/README.md](bench/README.md).
+Current result: **360 / 360 cases pass**. Kinematic error is below 1e-8 (below 1e-4 mm for free-outline cams), and interference-limit error is at most 0.072 mm / °. See [bench/README.md](bench/README.md).
 
 ## Current limitations
 - KineSim is still in development, and the rules are still being tuned. Treat the results as guidance, and check by hand any joint marked "to be confirmed".
-- A contact constrains both ways, so geometry alone cannot tell "resting on" from "clamped". Workpiece names or manual corrections settle that.
+- A contact constrains both ways, so geometry alone cannot tell "resting on" from "clamped". Workpiece names or manual corrections settle that. Parts named as drums, bottles, jars, cans or vials (桶, 瓶, 罐, Turkish şişe) are workpieces; on a line with bottles, caps and lids are too.
+- A part of the model drawn floating (a frame with a gap to its base and no contact at all) cannot be placed: KineSim treats it as movable.
 - Cams: disk cams turning on a pin are handled, both eccentric (round) and free-outline (B-spline side face), with flat, roller or point followers. Grooved (face) cams, barrel cams and cams drawn as many small faces are not recognised yet. Gears are handled with fixed ratios only.
 - The desktop window is fully tested only on Windows.
 

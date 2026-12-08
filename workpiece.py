@@ -1,6 +1,6 @@
 """What is the workpiece?
 
-By name (桶 / drum / barrel / 工件) as before, and now also by structure: a part that only rests by gravity on
+By name (桶 / drum / barrel / 工件; bottles, jars, cans and, on a line with bottles, their caps) as before, and now also by structure: a part that only rests by gravity on
 several parallel conveyor rollers (a pallet, a box, a drum under any name).  The user can add or remove names
 in overrides.json ("workpiece": [...], "not_workpiece": [...]).
 """
@@ -9,7 +9,12 @@ import os
 import re
 import numpy as np
 
-BASE = re.compile(r"桶(?!轮)|barrel|drum|工件")
+# containers a filling line carries: bottles (şişe in Turkish files), jars, vials, cans.  Not the machine parts
+# named after them: bottle holder, 瓶座, can guide ...
+_HOLD = r"(?![\s_-]*(?:holder|stand|guide|clamp|grip|plate|seat|rail|support|table|star|screw|pusher|stop|座|架|夹|夾|托|台|盘|盤|导|導|爪|拨|撥|推|挡|擋|定位))"
+BASE = re.compile(r"桶(?!轮)|barrel|drum|工件|(?:bottle|vial|\bjars?\b|\bcans?\b|preform|şişe|\bsise\b|瓶子?|罐子?(?!装|裝))" + _HOLD, re.I)
+# a cap / lid is product too, but only on a line that has bottles (an end cap of a tube is no workpiece)
+CAP = re.compile(r"^\s*(?:bottle[\s_-]*)?(?:caps?|lids?|kapak|瓶蓋|瓶盖|盖子|蓋子)\s*(?:\d+)?\s*$", re.I)
 UP = np.array([0.0, 1.0, 0.0])
 
 
@@ -88,6 +93,8 @@ def install(wd, L=None, res=None, overrides=None):
                 names = detect(L, res, FASTENER)
             except Exception:
                 names = set()
+            if any(BASE.search(n) for n in L.names):
+                names |= {n for n in L.names if CAP.search(n)}
             try:
                 json.dump(sorted(names), open(path, "w", encoding="utf-8"), ensure_ascii=False)
             except OSError:
