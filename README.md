@@ -169,7 +169,7 @@ Put an `overrides.json` file in the job folder to tell KineSim design intent it 
 ## Tests
 
 ```bash
-python bench/run_bench.py four_bar,slider_crank,hinge_stop,slider_stop,cylinder_lever 3
+python bench/run_bench.py four_bar,slider_crank,hinge_stop,slider_stop,cylinder_lever,lead_screw 3
 ```
 Each case works like this:
 1. The benchmark generates a mechanism.
@@ -179,11 +179,12 @@ Each case works like this:
    - four-bar: Freudenstein equation;
    - slider-crank: closed-form solution;
    - stop blocks: contact angle;
-   - cylinder lever: law of cosines.
+   - cylinder lever: law of cosines;
+   - lead screw table: travel = lead × turns.
 
 Each run randomizes the size, overall rotation, part origins, clearance, how pins are drawn, and whether part names are meaningful.
 
-v1.0.0 result: **156 / 156 cases pass**. Kinematic error is below 1e-8, and interference-limit error is at most 0.072 mm / °. See [bench/README.md](bench/README.md).
+v1.2.2 result: **168 / 168 cases pass**. Kinematic error is below 1e-8, and interference-limit error is at most 0.072 mm / °. See [bench/README.md](bench/README.md).
 
 ## Current limitations
 - KineSim is still in development, and the rules are still being tuned. Treat the results as guidance, and check by hand any joint marked "to be confirmed".

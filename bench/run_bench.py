@@ -157,6 +157,35 @@ def run_case(family, seed, names, mode, c, quiet=True):
                 worst = max(worst, abs((np.degrees(th_meas - th_true) + 180) % 360 - 180))
                 sgot = max(sgot, abs(s_meas))
         out["kin_err"], out["kin_unit"], out["turned_deg"] = worst, "deg", 360.0 if sgot > 25 else sgot
+    elif truth["kind"] == "screw":
+        # turn the screw both ways; the carriage must travel lead x turns along the screw (either hand: the
+        # thread is not modelled, so only the size of the ratio is checked, and it must not change sign)
+        S = Sweeper(L, A, res, m, drv)
+        prm = truth["params"]
+        din = np.asarray([tj for tj in truth["joints"] if tj["type"] == "R"][0]["d_w"])
+        gc = g[truth["output"][1]]
+        worst, travel, signs = 0.0, 0.0, set()
+        for sgn in (+1, -1):
+            poses = {q: (np.eye(3), np.zeros(3)) for q in m["groups"]}
+            prev, acc = 0.0, 0.0
+            for k in range(36):                          # 36 x 30 deg = 3 turns each way
+                r = S.step(poses, sgn * np.radians(30.0))
+                if r is None:
+                    out["kin_fail"] = f"locked at {k} ({'+-'[sgn < 0]})"
+                    break
+                poses = r[0]
+                th = angle_about(rel_pose(poses, gi, go)[0], din)
+                acc += (th - prev + 180) % 360 - 180
+                prev = th
+                x = rel_pose(poses, g[a_], gc)[1] @ din
+                if abs(acc) > 1 and abs(x) > 1e-6:
+                    signs.add(int(np.sign(x * acc)))
+                worst = max(worst, abs(abs(x) - prm["lead"] * abs(acc) / 360.0))
+                travel = max(travel, abs(x))
+        if len(signs) > 1:
+            worst = max(worst, 999.0)                    # the hand flipped mid-sweep
+        out["kin_err"], out["kin_unit"], out["travel_mm"] = worst, "mm", travel
+        out["turned_deg"] = 360.0 if travel > 0.5 * prm["lead"] else 0.0
     else:
         S = Sweeper(L, A, res, m, drv)
         rng_ = 180.0 if drv["kind"] == "R" else 200.0
@@ -190,8 +219,9 @@ if __name__ == "__main__":
     seeds = range(int(sys.argv[2]) if len(sys.argv) > 2 else 2)
     results = []
     for fam in fams:
-        modes = ["integrated", "separate", "missing"] if fam not in ("slider_stop",) else ["-"]
-        for names in ("named", "anon"):
+        modes = {"slider_stop": ["-"], "lead_screw": ["integrated", "separate"]}.get(fam, ["integrated", "separate", "missing"])
+        # a lead screw is only known by its name (an anonymous one is a plain shaft and the table a free slide)
+        for names in (("named",) if fam == "lead_screw" else ("named", "anon")):
             for mode in modes:
                 for c in (0.0, 0.1):
                     for s in seeds:

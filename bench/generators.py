@@ -319,3 +319,60 @@ def lever_angle(prm, L):
 
 
 FAMILIES["cylinder_lever"] = cylinder_lever
+
+
+LEAD_NAMES = [("T8x8 lead screw", 8.0), ("T8x2 lead screw", 2.0), ("Tr12x3 leadscrew", 3.0), ("SFU1605 ball screw", 5.0)]
+
+
+def lead_screw(rng, names="named", mode="integrated", c=0.05):
+    """lead screw table (a printer's Z, a linear stage): the screw turns in two end bosses of the frame, the
+    carriage rides on two guide rods clamped at both ends and carries the nut.  Truth: travel = lead x turns.
+    `mode` decides how the rods sit in the frame: 'integrated' (rods are part of the frame), 'separate' (own
+    parts pressed into the end bosses)."""
+    Lx = rng.uniform(180, 260)          # inner length between the end bosses
+    te = 12.0                           # end boss length
+    H = rng.uniform(35, 50)             # axis height above the plate
+    rd = rng.uniform(30, 45)            # rod offset from the screw
+    rs, rr = 4.0, 4.0                   # screw / rod radius
+    Lc = rng.uniform(30, 45)            # carriage length
+    nm, lead = LEAD_NAMES[int(rng.integers(len(LEAD_NAMES)))]
+    xc = rng.uniform(0.3, 0.6) * Lx     # carriage start (from the inner face of the near boss)
+    case = Case(rng, names, "lead_screw")
+    case.part("ground", "底座")
+    g = case.parts[0][3]
+    g.append(("box", ([-te - 20, -rd - 30, -12], [Lx + te + 20, rd + 30, 0])))
+    X = np.array([1.0, 0, 0])
+    for x0 in (-te, Lx):                                   # the two end bosses (x0 .. x0 + te)
+        for y, r_in in ((0.0, rs + c), (rd, rr), (-rd, rr)):
+            ro = 2.2 * max(rs, rr)
+            g.append(("tube", ([x0, y, H], X, te, ro, r_in if (y == 0 or mode == "separate") else 0.0)))
+            g.append(("box", ([x0, y - ro, 0], [x0 + te, y + ro, H - 0.8 * ro])))       # pedestal
+    for k, y in enumerate((rd, -rd)):
+        if mode == "separate":
+            f = np.eye(4)
+            f[:3, 3] = [0, y, H]
+            case.part(f"rod{k}", "guide rod 8mm", f).append(("tube", ([-te, 0, 0], X, Lx + 2 * te, rr, 0.0)))
+        else:                                              # rods drawn as solids of the frame, between the bosses
+            g.append(("tube", ([0, y, H], X, Lx, rr, 0.0)))
+    fs = np.eye(4)
+    fs[:3, 3] = [0, 0, H]
+    case.part("screw", nm, fs).append(("tube", ([-te - 8, 0, 0], X, Lx + 2 * te + 16, rs, 0.0)))
+    fc = np.eye(4)
+    fc[:3, 3] = [xc, 0, H]
+    cs = case.part("carriage", "滑台 carriage", fc)
+    ro = 2.2 * max(rs, rr)
+    for y, r_in in ((0.0, rs + c), (rd, rr + c), (-rd, rr + c)):
+        cs.append(("tube", ([0, y, 0], X, Lc, ro, r_in)))
+    cs.append(("box", ([0, -rd - ro, ro * 0.8], [Lc, rd + ro, ro * 0.8 + 10])))         # table on top
+    p_s = [0.0, 0.0, H]
+    case.truth["joints"] += [
+        {"type": "R", "a": "ground", "b": "screw", "p": p_s, "d": X.tolist()},
+        {"type": "P", "a": "ground", "b": "carriage", "p": [xc, 0, H], "d": X.tolist()},
+        {"type": "H", "a": "screw", "b": "carriage", "p": p_s, "d": X.tolist()},
+    ]
+    case.truth.update(dof=1, input=("ground", "screw", p_s), output=("ground", "carriage", X.tolist()), kind="screw",
+                      params=dict(lead=lead, xc=xc, Lx=Lx, Lc=Lc), limits=(-xc, Lx - Lc - xc))
+    return case
+
+
+FAMILIES["lead_screw"] = lead_screw

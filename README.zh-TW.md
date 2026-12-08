@@ -158,13 +158,13 @@ python app.py                                                      # 瀏覽器�
 ## 測試
 
 ```bash
-python bench/run_bench.py four_bar,slider_crank,hinge_stop,slider_stop,cylinder_lever 3
+python bench/run_bench.py four_bar,slider_crank,hinge_stop,slider_stop,cylinder_lever,lead_screw 3
 ```
 每個案例：程式產生機構 → 寫成真正的 STEP → 完整流程 → 與理論解比對
-（四連桿 Freudenstein、曲柄滑塊閉合解、擋塊接觸角、氣缸餘弦定律）。
+（四連桿 Freudenstein、曲柄滑塊閉合解、擋塊接觸角、氣缸餘弦定律、螺桿滑台 導程 × 圈數）。
 隨機變化尺寸、整體旋轉、零件原點、間隙、銷軸畫法、零件名稱有無意義。
 
-v1.0.0：**156 / 156 通過**，運動誤差 < 1e-8，干涉極限誤差 ≤ 0.072 mm／°。詳見 [bench/README.zh-TW.md](bench/README.zh-TW.md)。
+v1.2.2：**168 / 168 通過**，運動誤差 < 1e-8，干涉極限誤差 ≤ 0.072 mm／°。詳見 [bench/README.zh-TW.md](bench/README.zh-TW.md)。
 
 ## 目前限制
 - 開發階段，規則仍在調整，結果請當參考並人工確認標示「待確認」的關節。

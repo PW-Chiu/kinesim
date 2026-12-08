@@ -1138,6 +1138,23 @@ def analyze(L, res, log=print, overrides=None):
         ax_ = np.einsum("ij,ij->i", q, FD[par])
         off = np.linalg.norm(q - ax_[:, None] * FD[par], axis=1)
         return bool(((off < 0.8) & (ax_ > FA[par, 0] - 5) & (ax_ < FA[par, 1] + 5)).any())
+    # a lead / ball screw through those holes (the frame's bosses and the carriage's nut): the holes are its
+    # passage, and the screw moves the carriage along that axis -- a pin there would lock the table.
+    # (A plain pin or axle drawn through both parts is no reason to skip: the two turn about it and do not
+    #  slide along it, which is just what the inferred pin says, and it supplies that axial hold.)
+    screw_g = {uf.f(x) for x in range(N) if LEAD_RE.search(names[x]) and not re.search(r"nut|螺母|螺帽|block|座", names[x], re.I)}
+    shaft_ax = [(uf.f(j["g1"]), uf.f(j["g2"]), np.asarray(j["p"], float),
+                 np.asarray(j["d"], float) / np.linalg.norm(j["d"])) for j in joints + c_pending
+                if j["kind"] in ("R", "C") and (uf.f(j["g1"]) in screw_g or uf.f(j["g2"]) in screw_g)]
+
+    def shaft_through(o, d, ga_, gb_):
+        for g1_, g2_, p_, d_ in shaft_ax:
+            pair = {g1_, g2_}
+            if len(pair & {ga_, gb_}) != 1 or abs(d_ @ d) < np.cos(np.radians(2)):
+                continue
+            if np.linalg.norm(np.cross(o - p_, d_)) < 0.8:
+                return True
+        return False
     # a carriage on its rail (linear guide): the ball grooves of carriage and rail are small round surfaces
     # running along the slide, several of them side by side -- they look like a pattern of coaxial holes
     # but are raceways
@@ -1153,7 +1170,7 @@ def analyze(L, res, log=print, overrides=None):
         lst = [c for c in lst if not (c[2] < 4.0 and any(abs(c[1] @ a_) > np.cos(np.radians(3)) for a_ in gr))]
         sl = slides.get((ga_, gb_), [])
         lst = [c for c in lst if not any(abs(c[1] @ a_) > np.cos(np.radians(3)) for a_ in sl)]
-        lst = [c for c in lst if not occupied(c[0], c[1])]
+        lst = [c for c in lst if not occupied(c[0], c[1]) and not shaft_through(c[0], c[1], ga_, gb_)]
         if not lst:
             continue
         axes = []
@@ -1238,7 +1255,11 @@ def analyze(L, res, log=print, overrides=None):
         joints = [j for j in joints if j["g1"] != j["g2"]]
     joints = dedupe_revolutes(joints)
     # R6 (generic): an axially free cylindrical fit inside a closed loop is an actuator / guide (keep);
-    # a dead-end one is a press or keyed fit (fixed)
+    # a dead-end one is a press or keyed fit (fixed).
+    # Not a named lead / ball screw: it sits in the frame's bosses and in the carriage's nut, two cylindrical
+    # fits that close the loop only together, so taken one at a time the first looked like a dead end and the
+    # screw was fused to the frame.  The lead screw step below decides those fits (support: revolute, nut: screw pair).
+    lead_g = {uf.f(x) for x in range(N) if LEAD_RE.search(names[x]) and not re.search(r"nut|螺母|螺帽|block|座", names[x], re.I)}
     for _ in range(3):
         changed = False
         for j in c_pending:
@@ -1257,7 +1278,10 @@ def analyze(L, res, log=print, overrides=None):
                 for q in adj[st.pop()] - seen:
                     seen.add(q)
                     st.append(q)
-            if b_ in seen and fit_rad(j) < 1.6:     # header pins, M3 and smaller screws: fasteners, not guides
+            if (a_ in lead_g) != (b_ in lead_g):
+                j["g1"], j["g2"] = a_, b_
+                joints.append(j)
+            elif b_ in seen and fit_rad(j) < 1.6:     # header pins, M3 and smaller screws: fasteners, not guides
                 U("R6 pin fit", a_, b_)                   # a rod or guide is never under 2 mm across
                 suspect.append(("C→固定(細針壓入)", [], []))
             elif b_ in seen:

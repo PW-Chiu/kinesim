@@ -17,7 +17,7 @@ import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-APP_VERSION = "1.2.1"                                         # the GitHub release this code is (shown bottom right)
+APP_VERSION = "1.2.2"                                         # the GitHub release this code is (shown bottom right)
 RES = getattr(sys, "_MEIPASS", HERE)                         # bundled resources (PyInstaller) or source folder
 _base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else HERE
 JOBS = os.environ.get("KINESIM_JOBS") or os.path.join(_base, "jobs")

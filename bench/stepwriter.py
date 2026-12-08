@@ -7,6 +7,22 @@ rigid transform (AXIS2_PLACEMENT_3D pair, SolidWorks-like CDSR structure).
 import numpy as np
 
 
+def step_str(s):
+    """STEP string body: non-ASCII as \\X2\\ UTF-16 hex runs (as CAD exports write it), so the file is plain
+    ASCII and does not depend on the locale it was written in"""
+    out, run = [], []
+    for ch in s.replace("'", "''") + "\0":
+        if ord(ch) > 127:
+            run.append(ch.encode("utf-16-be").hex().upper())
+            continue
+        if run:
+            out.append("\\X2\\" + "".join(run) + "\\X0\\")
+            run = []
+        if ch != "\0":
+            out.append(ch)
+    return "".join(out)
+
+
 class StepWriter:
     def __init__(self):
         self.lines = []
@@ -121,6 +137,7 @@ class StepWriter:
 
     # -------- product structure
     def part(self, name, solids):
+        name = step_str(name)
         prod = self.add(f"PRODUCT ( '{name}', '{name}', '', ( #1 ) )")
         pdf = self.add(f"PRODUCT_DEFINITION_FORMATION ( '', '', #{prod} )")
         pd = self.add(f"PRODUCT_DEFINITION ( 'design', '', #{pdf}, #1 )")

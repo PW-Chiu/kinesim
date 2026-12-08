@@ -6,6 +6,18 @@ Newest first. Version numbers are the GitHub releases (from v1.0.0); the interna
 
 ---
 
+## v1.2.2 (internal v37.1) — 2026-12-08: lead screw benchmark, Chinese names in STEP files
+
+The benchmark has a new mechanism, a lead screw table: a screw turning in two end bosses of the frame and a carriage on two guide rods carrying the nut. The reference answer is travel = lead × turns. It found three problems:
+
+- **Part names:** names written as `\X2\` escapes (the way CAD programs write non-ASCII names) lost every Chinese character when the STEP file was read. Rules that rely on Chinese names did not see them in such files.
+- **Lead screws:**
+  - R6 could fuse a lead screw to the frame: its bosses and the carriage's nut close the loop only together, so the first fit looked like a press fit. The lead screw step now decides both (bosses: revolute, nut: screw pair);
+  - when the guide rods are drawn as part of the frame, R11 no longer reads the screw holes of carriage and frame as a missing pin.
+- **Benchmark:** 168/168 pass (156 before, plus 12 lead screw cases). The benchmark's STEP writer no longer depends on the computer's locale.
+
+---
+
 ## v1.2.1 (internal v37.0) — 2026-12-05: 3D printers, faster sweeps
 
 Tested on two open-source 3D printers (a Voron-style Trident and an Ender 3 NG, about 4,600 parts). The big one took 45 minutes before and about 4–6 minutes now.

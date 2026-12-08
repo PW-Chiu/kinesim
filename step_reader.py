@@ -13,15 +13,17 @@ def decode_str(s):
     def x2(m):
         h = m.group(1)
         return bytes.fromhex(h).decode("utf-16-be", errors="replace")
-    s = re.sub(r"\\X2\\([0-9A-Fa-f]+)\\X0\\", x2, s)
+    # raw 8-bit names (the file is read as latin-1) first, then the \X2\ escapes: decoding the escapes first
+    # and pushing the result back through latin-1 dropped every CJK character of an escaped name
     if any(ord(ch) > 127 for ch in s):
         b = s.encode("latin-1", errors="ignore")
         for enc in ("utf-8", "gbk", "big5"):
             try:
-                return b.decode(enc)
+                s = b.decode(enc)
+                break
             except UnicodeDecodeError:
                 pass
-    return s
+    return re.sub(r"\\X2\\([0-9A-Fa-f]+)\\X0\\", x2, s)
 
 
 def parse_args(text):
