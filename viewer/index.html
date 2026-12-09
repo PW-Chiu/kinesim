@@ -95,6 +95,7 @@
     <div id="title">運動評估</div>
     <button id="lineplay" class="tb" style="background:#2563eb;color:#fff" title="讓所有有動力的機構同時來回動作，檢視整台機器的基本運動狀態。">▶ 測試所有驅動機構</button>
     <button id="simplay" class="tb" style="display:none;background:#059669;color:#fff" title="放置虛擬工件沿滾筒前進並觸發各工站動作，檢查是否卡料或掉落。">▶ 模擬工件輸送</button>
+    <button id="flowplay" class="tb" style="display:none;background:#7c3aed;color:#fff" title="工件沿輸送線前進，各工位依序擋瓶、作業、放行，檢查沿路與動作中的碰撞。">▶ 產線流程</button>
     <label id="linespdwrap" class="tb2" style="display:none">速度<input id="linespd" type="range" min="-20" max="20" value="0" style="width:100px"><span id="linespdval" style="min-width:36px">×1.0</span></label>
     <label id="explwrap" class="tb2" title="把零件往外拉開，看得到裡面">爆炸圖<input id="expl" type="range" min="0" max="100" value="0" style="width:80px"></label>
     <button id="mktoggle" class="tb tb3" title="3D 畫面上的狀態圓點：只顯示需注意的項目／全部顯示／關閉">● 燈號：需注意</button>
@@ -108,6 +109,7 @@
     <div class="phead"><b id="sidetitle">可動機構</b><button class="pcol" id="sidecol" title="收起此欄">«</button></div>
     <div id="summary"></div>
     <div id="list"></div>
+    <details id="flowsec" class="sec" style="display:none" open><summary>產線流程（工件行程）</summary><div id="flowbody" style="margin-top:6px"></div></details>
     <details id="dynsec" class="sec" style="display:none"><summary>動力學與負載估算</summary><div id="dynbody" style="margin-top:6px"></div></details>
     <details id="fix" class="sec">
       <summary>手動修正機構（辨識有誤時）</summary>
@@ -669,6 +671,7 @@ document.getElementById("livereset").onclick = () => { if (!live) return; held.d
   livePlaying = false; livePhase = live.track.length > 1 ? k0 / (live.track.length - 1) : 0; liveTick(0); frameMain(); };
 let fixOn = new Set(), fixHot = new Set();          // parts of ticked / pointed-at screw candidates (correction panel)
 function mainItems() {
+  if (flowPlay && D.flow) return flowItems();
   if (live && !pickMode && !linePlay && !sim) return liveItems();
   if (!linePlay && !sim) {                           // static view (also while picking / correcting): explode applies everywhere
     const hm = heldMap(null), C = D._center || (D._center = scl(add(D.bbox[0], D.bbox[1]), 0.5)), k = explode * 0.9;
@@ -1456,6 +1459,7 @@ function poseItems(m, f) {
 function tick(now) {
   const dtm = lastNow ? Math.min(now - lastNow, 200) : 0; lastNow = now;
   if (linePlay) lineT += dtm * lineSpeed;
+  if (flowPlay && !cur) { if (flowRun) flowT += dtm * lineSpeed; frameMain(); flowClock(); }
   if (sim && !cur) stepSim(dtm * lineSpeed);
   if ((linePlay || sim) && !cur) frameMain();
   if (live && !cur && !linePlay && !sim) { liveTick(dtm); frameMain(); }
@@ -1646,8 +1650,79 @@ document.getElementById("pickgo").onclick = async () => {
     if (!I) return;
     picked.has(I.id) ? picked.delete(I.id) : picked.add(I.id); drawPickList(); frameMain(); });
 })();
+// ---------------------------------------------------------------- workpieces along the line (lineflow.py)
+// The drawn bottles are replaced by the simulated ones: fed at the drawn spacing, stopped and held back by the
+// gate cylinders, worked on station by station.  Cylinders take the positions of the run; the list shows what
+// the run found (a cylinder still in the bottles' way, a cylinder closing on a bottle, ...)
+let flowPlay = false, flowRun = true, flowT = 0;
+const CAPCOL = [0.86, 0.33, 0.33];
+function flowAt(s) {
+  const R = D.flow.route; let acc = 0;
+  for (let i = 0; i < R.length - 1; i++) { const a = R[i], b = R[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    if (s <= acc + L || i === R.length - 2) { const u = L ? Math.max(0, Math.min(1, (s - acc) / L)) : 0;
+      return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u]; }
+    acc += L; }
+  return R[0];
+}
+function flowIdx() {
+  const F = D.flow.frames, dt = F.length > 1 ? F[1].t - F[0].t : 1, t = (flowT / 1000) % (D.flow.t_end || 1);
+  return Math.max(0, Math.min(F.length - 1, Math.round(t / dt)));
+}
+function flowItems() {
+  const F = D.flow, k = flowIdx(), fr = F.frames[k];
+  let j = k; while (j > 0 && F.frames[j].p === 0) j--; const P = F.frames[j].p;
+  const hide = F._hide || (F._hide = new Set(F.hide));
+  const gmap = F._g || (F._g = new Map(F.groups.flatMap((ids, gi) => ids.map(id => [id, gi]))));
+  const out = [], mv = (M, d) => { const X = new Float32Array(M); X[12] += d[0]; X[13] += d[1]; X[14] += d[2]; return X; };
+  for (const I of D.instances) { if (hide.has(I.id)) continue; const gi = gmap.get(I.id);
+    if (gi !== undefined && P[gi]) out.push({id: I.id, rep: I.rep, m: M4.mul(M4.fromPose(P[gi]), I.M), col: ORANGE, a: 1});
+    else out.push({id: I.id, rep: I.rep, m: I.M, col: GRAY, a: 1}); }
+  const T = D.byId.get(F.tmpl), C = F.cap != null ? D.byId.get(F.cap) : null;
+  const b0 = flowAt(F.tmpl_s), c0 = F.cap_s != null ? flowAt(F.cap_s) : null;
+  for (const [id, s, cap] of fr.b) { const p = flowAt(s);
+    out.push({rep: T.rep, m: mv(T.M, [p[0] - b0[0], p[1] - b0[1], p[2] - b0[2]]), col: PAYCOL, a: 1});
+    if (cap && C) out.push({rep: C.rep, m: mv(C.M, [p[0] - c0[0], p[1] - c0[1], p[2] - c0[2]]), col: CAPCOL, a: 1}); }
+  return out;
+}
+function flowClock() {
+  const e = document.getElementById("flowclock"); if (!e) return;
+  const t = (flowT / 1000) % (D.flow.t_end || 1), fr = D.flow.frames[flowIdx()];
+  e.textContent = TT(`第 ${t.toFixed(1)} 秒，線上 ${fr.b.length} 瓶`, `t = ${t.toFixed(1)} s, ${fr.b.length} on the line`);
+}
+function buildFlow() {
+  const F = D.flow, sec = document.getElementById("flowsec");
+  sec.style.display = F ? "" : "none"; document.getElementById("flowplay").style.display = F ? "" : "none";
+  if (!F) return;
+  const A = F.assumptions || {};
+  const iss = F.issues.map((x, i) => `<div class="s flowiss" data-i="${i}" style="margin:3px 0;cursor:${x.t != null ? "pointer" : "default"};color:${x.kind === "offset" ? "#b45309" : "#dc2626"}">` +
+      `${x.t != null ? `<b>${x.t.toFixed(1)} s</b> ` : ""}${esc(x.text)}</div>`).join("");
+  const obs = F.obstacles.map(o => `<div class="s" style="margin:3px 0;color:#dc2626">${TT("固定件擋路", "Fixed part in the way")}：${esc(o.name)}` +
+      `（${o.s0.toFixed(0)}–${o.s1.toFixed(0)} mm${TT("，深 ", ", ")}${o.depth} mm${o.cap_only ? TT("，只碰到瓶蓋", ", cap only") : ""}）</div>`).join("");
+  const sts = F.stations.map((s, i) => `<div class="s" style="margin:3px 0"><b>${TT("工位", "Station")} ${i + 1}</b>` +
+      `（${s.slots.length} ${TT("個瓶位", "place(s)")}${s.caps ? TT("，加蓋", ", caps") : ""}）：` +
+      `${TT("擋瓶", "stop")} ${esc(s.stop || "-")}${TT("；前段擋瓶", "; hold")} ${esc(s.hold || "-")}${TT("；作業", "; work")} ${esc(s.work.join("、") || "-")}</div>`).join("");
+  document.getElementById("flowbody").innerHTML =
+    `<div class="s" style="color:var(--mute)">${TT(`工件沿輸送線 ${(F.route.length && F.frames.length) ? "" : ""}自動找出的路徑前進（瓶徑 ${F.D} mm），依序經過 ${F.stations.length} 個工位。`,
+      `Workpieces follow the conveyor path found in the model (Ø${F.D} mm) through ${F.stations.length} stations.`)}` +
+    `${F.direction_known ? "" : TT("（行進方向為推測）", " (direction assumed)")}</div>` + sts +
+    `<div class="s" style="margin-top:6px"><b>${TT("檢查結果", "Findings")}</b>${F.issues.length || F.obstacles.length ? "" : TT("：沿路與各工位動作都沒有碰撞。", ": nothing hit along the way or at the stations.")}</div>` + obs + iss +
+    `<div class="s" style="color:var(--mute);margin-top:6px">${TT(`假設：輸送 ${A.speed} mm/s、氣缸每行程 ${A.stroke_s} s、旋轉 ${A.turn_s} s、作業停留 ${A.dwell_s} s。` + (F.cycle_s ? `約每 ${F.cycle_s} 秒出一瓶。` : ""),
+      `Assumed: conveyor ${A.speed} mm/s, ${A.stroke_s} s per cylinder stroke, ${A.turn_s} s per turn, ${A.dwell_s} s dwell.` + (F.cycle_s ? ` About one every ${F.cycle_s} s.` : ""))}</div>` +
+    `<div class="s" id="flowclock" style="margin-top:4px;font-weight:600"></div>`;
+  document.querySelectorAll("#flowbody .flowiss").forEach(e => e.onclick = () => { const x = F.issues[+e.dataset.i]; if (x.t == null) return;
+    if (!flowPlay) document.getElementById("flowplay").click(); flowT = Math.max(0, x.t - 1.5) * 1000; flowRun = true; frameMain(); flowClock(); });
+}
+document.getElementById("flowplay").onclick = () => {
+  if (sim) stopSim(); if (pickMode) setPickMode(false); if (linePlay) document.getElementById("lineplay").click();
+  flowPlay = !flowPlay; flowT = 0; flowRun = true;
+  document.getElementById("linespdwrap").style.display = flowPlay ? "flex" : "none";
+  const b = document.getElementById("flowplay");
+  b.textContent = flowPlay ? TT("■ 停止", "■ Stop") : TT("▶ 產線流程", "▶ Line Flow"); b.style.background = flowPlay ? "#dc2626" : "#7c3aed";
+  document.getElementById("markers").style.opacity = flowPlay ? 0.35 : 1;
+  frameMain(); flowClock();
+};
 document.getElementById("lineplay").onclick = () => {
-  if (sim) stopSim(); if (pickMode) setPickMode(false);
+  if (sim) stopSim(); if (pickMode) setPickMode(false); if (flowPlay) document.getElementById("flowplay").click();
   linePlay = !linePlay; lineT = 0;
   document.getElementById("linespdwrap").style.display = linePlay ? "flex" : "none";
   const b = document.getElementById("lineplay");
@@ -1725,7 +1800,7 @@ document.getElementById("scrub").oninput = e => { playing = false; document.getE
       if (hv) { ev("pointermove", +hv[1], +hv[2]); }
     } catch (err) { document.title = "ERR " + err; } }, 300);
     window.addEventListener("resize", () => requestAnimationFrame(frameMain));
-    buildChips(); buildList(); detEmpty(); detShow(null); frameMain(); showBanner();
+    buildChips(); buildList(); buildFlow(); detEmpty(); detShow(null); frameMain(); showBanner();
     // flow simulation only where there is a conveyor to carry a workpiece
     let cp = null; try { cp = conveyorPath(); } catch (e) { }
     document.getElementById("simplay").style.display = cp ? "" : "none";

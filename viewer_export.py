@@ -218,6 +218,12 @@ def export(wd, out_json, out_bin, target_tris=2_000_000):
             ovr = json.load(open(f"{wd}/overrides.json", encoding="utf-8"))
     except Exception:
         pass
+    flow = None
+    try:                                   # workpieces running along the line (lineflow.py)
+        import lineflow
+        flow = lineflow.view_data(wd, L)
+    except Exception as e:
+        print("line flow skipped:", e)
     # which way is up: Y unless the machine has vertical lead screws along another axis (a printer drawn Z-up)
     up = [0, 1, 0]
     hax = [np.asarray(r["axis"], float) for r in recs if r.get("kind") == "H" and r.get("axis") is not None]
@@ -229,7 +235,7 @@ def export(wd, out_json, out_bin, target_tris=2_000_000):
     scene = {"bbox": [lo.tolist(), hi.tolist()], "up": up, "reps": rep_meta, "instances": instances,
              "markers": markers, "cycles": cycles, "title": "運動評估",
              "belts": [b for b in meta.get("belts", []) if b["belt"] not in ghosts],
-             "chains": meta.get("chains", []),
+             "chains": meta.get("chains", []), "flow": flow,
              "fix": {"cands": cands, "workpieces": wps, "overrides": ovr, "notes": list(_A.get("user_notes", []) if isinstance(_A, dict) else [])}}
     json.dump(scene, open(out_json, "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
     print("reps", len(reps), "instances", len(instances), "markers", len(markers),

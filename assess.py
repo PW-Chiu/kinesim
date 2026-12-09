@@ -127,6 +127,14 @@ class LockedSweeper(Sweeper):
         return c @ null
 
 
+def drive_stroke(L, A, drv, N):
+    """the stroke of a cylinder joint: from the model number of the rod / barrel whose contact makes the joint
+    first, then from any part of the two bodies (a fixed frame carries other cylinders too, so its first
+    model number may be another cylinder's)"""
+    own = [L.names[x] for k in drv.get("keys", ()) for x in k[:2] if x < N]
+    return stroke_of(own) or stroke_of([L.names[x] for g in (drv["g1"], drv["g2"]) for x in A["groups"][g] if x < N])
+
+
 def stroke_of(names):
     import cylinders
     st = cylinders.stroke_of(names)
@@ -658,8 +666,12 @@ def apply_ignores(L, A, log=print):
         L.lo[i] = np.full(3, 1e9)
         L.hi[i] = np.full(3, 1e9 + 1)
     A["ignore_pairs"] = sorted({tuple(sorted((int(a), int(b)))) for a, b in ov.get("ignore_pairs", [])})
+    # a piece cut off a fused part (fused.py) and the rest of it were one solid: how they clear each other
+    # (guide rods in their bushings) is not drawn, so they are no obstacle to each other
+    split_ = sorted({tuple(sorted((int(a), int(b)))) for a, b in getattr(L, "split_parts", {}).items()})
     if parts or A["ignore_pairs"]:
         log(f"使用者指定不算障礙物：零件 {len(parts)} 個、零件組合 {len(A['ignore_pairs'])} 組")
+    A["ignore_pairs"] = sorted(set(A["ignore_pairs"]) | set(split_))
 
 
 def _assess_loop(L, A, res, mechs, log, max_sweeps, only=None, progress=None, workers=None):
@@ -1146,8 +1158,7 @@ def _sweep_driver(L, A, res, m, mi, drivers, di, cache):
     S.riders = riders
     if drv["kind"] != "R":
         nm_ = [L.names[x] for g in moving for x in A["groups"][g] if x < N]
-        st_ = drv.get("travel") if m["source"] == "keyframe" else (stroke_of(
-            [L.names[x] for g in (drv["g1"], drv["g2"]) for x in A["groups"][g] if x < N]) or stroke_of(nm_))
+        st_ = drv.get("travel") if m["source"] == "keyframe" else (drive_stroke(L, A, drv, N) or stroke_of(nm_))
         S.reach = float(st_) if st_ else 300.0
     try:
         key = sweep_key(L, A, m, drv, di, drivers, moving, riders, getattr(S, "reach", None), twist=x,
@@ -1199,8 +1210,7 @@ def _sweep_driver(L, A, res, m, mi, drivers, di, cache):
             rec["track"] = make_track(S, "R", 0.0, 360.0)
             return rec, None
     else:
-        stroke = drv.get("travel") if m["source"] == "keyframe" else (stroke_of(
-            [L.names[x] for g in (drv["g1"], drv["g2"]) for x in A["groups"][g] if x < N]) or stroke_of(names))
+        stroke = drv.get("travel") if m["source"] == "keyframe" else (drive_stroke(L, A, drv, N) or stroke_of(names))
         step = 2.0
         rng = stroke if stroke else 300.0
         cg = drv.get("cyl_geo") if not stroke and m.get("source") != "keyframe" else None
@@ -1243,6 +1253,8 @@ def _sweep_driver(L, A, res, m, mi, drivers, di, cache):
             raise
         return dict(mech=mi, driver=drv["label"], status="error", note=repr(e)[:120], parts=summ(names)), None
     except Exception as e:      # keep going on any numerical failure
+        if os.environ.get("KINESIM_TRACE"):
+            import traceback; traceback.print_exc()
         return dict(mech=mi, driver=drv["label"], status="error", note=repr(e)[:120], parts=summ(names)), None
     rec = classify(L, A, m, drv, out, names, rng, stroke)
     rec.update(mech=mi, copies=1, sweep_s=round(time.time() - ts, 1), reused=False)

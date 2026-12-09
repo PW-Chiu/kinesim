@@ -17,7 +17,7 @@ import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-APP_VERSION = "1.4.0"                                         # the GitHub release this code is (shown bottom right)
+APP_VERSION = "1.4.1"                                         # the GitHub release this code is (shown bottom right)
 RES = getattr(sys, "_MEIPASS", HERE)                         # bundled resources (PyInstaller) or source folder
 _base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else HERE
 JOBS = os.environ.get("KINESIM_JOBS") or os.path.join(_base, "jobs")
@@ -369,6 +369,15 @@ def run_job(jid):
                 log(ln)
         except Exception:
             log("工作循環模擬略過：" + traceback.format_exc().splitlines()[-1])
+        progress(0.3, "模擬產線上工件的行程（輸送、擋瓶、各工位動作）")
+        try:
+            import lineflow
+            with contextlib.redirect_stdout(io.StringIO()) as buf:
+                lineflow.build(wd, log=print)
+            for ln in buf.getvalue().splitlines():
+                log(ln)
+        except Exception:
+            log("產線流程模擬略過：" + traceback.format_exc().splitlines()[-1])
         progress(0.4, "整理 3D 模型與動畫")
         view = os.path.join(wd, "view")
         os.makedirs(view, exist_ok=True)
@@ -395,10 +404,12 @@ def run_job(jid):
 # results of an earlier job on the same file are reused; bump these when the code that makes them changes
 GEOMETRY_VER = "5"          # leaves / meshes / contacts  (3: STEP length unit read, files in m / inch; 4: \X2\ names keep CJK;
                             # 5: CATIA AP203 parts, swept surfaces, solids apart in one part cut apart)
-ANALYSIS_VER = "48"         # mechanism recognition and sweeps (46: cam pairs, lead screw R6 / R11; 47: cylinders;
-                            # 48: Festo, bottles as workpieces, rod-end parts)
+ANALYSIS_VER = "50"         # mechanism recognition and sweeps (46: cam pairs, lead screw R6 / R11; 47: cylinders;
+                            # 48: Festo, bottles as workpieces, rod-end parts; 49: rotary actuators, floating
+                            # cylinder brackets held by the base; 50: parts fused with the cylinder's own mount
+                            # split along the stroke, stroke read from the cylinder's own parts)
 GEOMETRY_FILES = ("leaves.pkl", "meshes.pkl", "contacts.pkl")
-ANALYSIS_FILES = ("assessment.pkl", "assessment_meta.pkl", "assess_prep.pkl")
+ANALYSIS_FILES = ("assessment.pkl", "assessment_meta.pkl", "assess_prep.pkl", "splits.pkl")
 
 
 def _file_hash(path):
@@ -619,7 +630,7 @@ class H(http.server.SimpleHTTPRequestHandler):
                     open(os.path.join(wd, "prev_job.txt"), "w", encoding="utf-8").write(os.path.abspath(pv))
                 except Exception:
                     pass
-                for f in ANALYSIS_FILES + ("cycles.pkl",):
+                for f in ANALYSIS_FILES + ("cycles.pkl", "lineflow.pkl"):
                     try:
                         os.remove(os.path.join(wd, f))
                     except OSError:

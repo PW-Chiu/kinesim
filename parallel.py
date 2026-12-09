@@ -25,6 +25,8 @@ def _load_layout(wd, ghosts=(), flex=False):
     import numpy as np
     L = Layout(pickle.load(open(os.path.join(wd, "meshes.pkl"), "rb")),
                pickle.load(open(os.path.join(wd, "leaves.pkl"), "rb")))
+    import fused                                  # the same split parts as the main process (from splits.pkl)
+    fused.apply(wd, L, None, log=lambda *a: None)
     for g in ghosts:
         L.lo[g] = np.full(3, 1e9)
         L.hi[g] = np.full(3, 1e9 + 1)

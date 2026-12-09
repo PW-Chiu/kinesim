@@ -6,6 +6,27 @@ Newest first. Version numbers are the GitHub releases (from v1.0.0); the interna
 
 ---
 
+## v1.4.1 (internal v39.1) — 2026-12-09: line flow, cylinder rods fused into their mount
+
+Bottles can now be run along a filling line: KineSim finds the conveyor route and the stations by itself, runs the bottles through them and checks for collisions on the way. A cylinder whose rod ends inside the same part its body is mounted on is cut free, so it can move.
+
+- **Line flow (new, `lineflow.py`):**
+  - the workpiece drawn most often (bottles) gives the route: the drawn bottles joined in order, stretched along the conveyor under them; the flow goes from the bare bottles to the capped ones;
+  - stations: every cylinder that reaches into the bottles' path at one end of its stroke and leaves it at the other. Thin ones between two bottles are gates (the downstream one stops the bottles, the upstream one holds the next ones back); the others work on the bottles (clamp, push, press; a rotary unit on a slide turns after the slide is down);
+  - the run: bottles fed at the drawn spacing, each station going fill → hold → work → release. Assumed times (conveyor 150 mm/s, 0.5 s per stroke, 1 s per turn, 1 s dwell) are stated with the result;
+  - checks: fixed parts reaching into the bottles' path, a cylinder still in the way after it retracts by its whole model stroke, a cylinder closing on a bottle, cylinders of one station hitting each other;
+  - 3D view: a "▶ Line Flow" button plays the run; the findings are listed, and clicking a timed one jumps there.
+- **Cylinder rod ending inside its own mount:** when the rod tip sits inside the same solid the body is mounted on (a locator fork drawn in one piece with its holder), that solid is cut along the stroke, at a face square to or along the stroke that leaves a piece touching only the rod and the workpieces. The piece then rides on the rod.
+- **Fixes:**
+  - a cylinder's stroke is read from the cylinder's own parts first (a group holding two cylinders could take the other one's stroke);
+  - a rack-and-pinion rotary unit counts as powered;
+  - in the viewer, a unit riding on a cylinder (the capper's rotary head on its slide) plays after it: first down, then turning.
+- **Model B (public filling line):** 3 stations found (filling with 4 places, cap placing, capping). All six gate cylinders are still 14–18 mm in the bottles' path when fully retracted: their bodies sit 2 mm from the bottle edge.
+- **Benchmark:** 360/360 pass; the production-line model gives the same 116 results as before.
+- Cached analyses are redone once after the update (analysis version 50).
+
+---
+
 ## v1.4.0 (internal v39.0) — 2026-12-09: air cylinders, filling machines
 
 Air cylinders are now known by model number or by shape, with their real stroke. The work was then tested on two public filling-machine models: a CATIA line with Festo cylinders, and a student capping machine.

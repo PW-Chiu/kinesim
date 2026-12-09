@@ -145,6 +145,9 @@ def sources(L, A, m):
             continue
         if j["kind"] not in ("R", "C", "H"):
             continue
+        if j["kind"] == "R" and "rotary actuator" in lab:       # a rack-and-pinion unit turning its output
+            out.append((k, "cylinder", lab.split("（")[-1].rstrip("）")[:24], 0.9))
+            continue
         p, d = _world_axis(m, j)
         found = None
         screw_side = any(_is_screw(L, x, d) for g in (j["g1"], j["g2"]) for x in G.get(g, [])) and j["kind"] != "H"

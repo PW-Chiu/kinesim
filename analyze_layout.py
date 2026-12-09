@@ -15,6 +15,10 @@ import cylinders
 
 CYL_BARREL = re.compile(r"(SC\d+X\d+_c|SC\d+X\d+(?!.*_r)|_SC\d+X\d+_c)", re.I)
 _MOTOR_NAME = re.compile(r"motor|马达|馬達|电机|電機|stepper|步进|步進|servo|伺服", re.I)
+# a rotary actuator: a rack-and-pinion (or vane) unit turning an output flange; Festo DRRD / DSM / DRVS / DSR,
+# SMC CRB / CRA / CRQ / MSQ / CDRA, AirTAC HRQ / ACK / RTM, CKD RRC / GRC
+ROTARY = re.compile(r"rack\s*(?:and|&|-)?\s*pinion|rotary\s*(?:actuator|cylinder|table)|旋轉缸|旋转缸|回轉缸|回转缸|迴轉缸|"
+                    r"擺動氣缸|摆动气缸|旋轉氣缸|旋转气缸|(?<![A-Z0-9])(?:DRRD|DSM|DRVS|DSR|CRB[12]|CRA1|CRQ2|MSQ[AB]|CDRA1|HRQ|ACK|RTM|RRC|GRC)[-_ ]?\d", re.I)
 CYL_ROD = re.compile(r"-rod|_r$|\)_r|[-_]KS\)|_\(K\)", re.I)   # KS / K: Festo Kolbenstange (piston rod)
 DEBUG_ES = False
 SLIDE_HINT = re.compile(r"导轨|導軌|滑轨|滑軌|滑块|滑塊|guide|slide|rail|linear", re.I)
@@ -52,7 +56,10 @@ def load(stepdir):
     mesh = pickle.load(open(f"{stepdir}/meshes.pkl", "rb"))
     leaves = pickle.load(open(f"{stepdir}/leaves.pkl", "rb"))
     names, res = pickle.load(open(f"{stepdir}/contacts.pkl", "rb"))
-    return Layout(mesh, leaves), res
+    L = Layout(mesh, leaves)
+    import fused                                  # parts drawn fused that a cylinder has to move apart
+    fused.apply(stepdir, L, res, log=lambda *a: None)
+    return L, res
 
 
 def world_cyls(L, i):
@@ -219,6 +226,33 @@ def analyze(L, res, log=print, overrides=None):
         q = P - b["o"]
         return np.linalg.norm(q - np.outer(q @ b["d"], b["d"]), axis=1)
 
+    # a rotary actuator's output: a part lying flat on a rotary actuator, centred on the axis about which that
+    # contact lets it turn (a gripper on a rack-and-pinion unit).  The contact is taken out of the rules (they
+    # would bolt the face down, or ride it along with a rod end) and becomes the actuator's driven revolute
+    rot_out = []
+    for (i, j), c in list(res.items()):
+        if i >= N or j >= N:
+            continue
+        for a_, b_ in ((i, j), (j, i)):
+            da_ = float(np.linalg.norm(L.hi[a_] - L.lo[a_]))
+            db_ = float(np.linalg.norm(L.hi[b_] - L.lo[b_]))
+            if not ROTARY.search(names[a_]) or ROTARY.search(names[b_]) or da_ > 300.0 or db_ > 1.5 * da_                     or WORKPIECE.search(names[b_]) or FASTENER.search(names[b_]) or CYL_ROD.search(names[b_]):
+                continue
+            rots = [p_ for p_ in c.get("prims", []) if p_["type"] == "rot"]
+            if len(c.get("prims", [])) != 3 or len(rots) != 1:          # a face resting flat: planar
+                continue
+            o_, d_ = np.asarray(rots[0]["point"], float), np.asarray(rots[0]["axis"], float)
+            cb = (L.lo[b_] + L.hi[b_]) / 2
+            if np.linalg.norm(np.cross(cb - o_, d_)) > 0.15 * db_:     # the output sits on the axis
+                continue
+            rot_out.append((a_, b_, o_, d_ / np.linalg.norm(d_)))
+            break
+    if rot_out:
+        drop_ = {(a_, b_) for a_, b_, _, _ in rot_out} | {(b_, a_) for a_, b_, _, _ in rot_out}
+        res = {k: v for k, v in res.items() if k not in drop_}
+        log(f"rotary actuator outputs: {[(names[a_][:24], names[b_][:24]) for a_, b_, _, _ in rot_out]}")
+    rot_side = {b_ for _, b_, _, _ in rot_out}
+
     contacts = []          # (a, b, P, N, pairkey)
     for (i, j), c in res.items():
         P = np.vstack([c["P"], c["Pb"]])
@@ -384,6 +418,11 @@ def analyze(L, res, log=print, overrides=None):
             U("R0 duplicate", dup_[k_], x_)
         else:
             dup_[k_] = x_
+    # a piece cut off the part a cylinder is mounted on because the rod ends in it (fused.py): it is what the
+    # rod drives, screwed onto the rod end
+    for rod_, piece_ in getattr(L, "split_attach", ()):
+        if rod_ < N and piece_ < N:
+            U("rod end in a piece split off its own mount", rod_, piece_)
     if len(free_set) > 1:                      # picked movable parts that touch each other move as one
         for a_, b_ in res:
             if a_ in free_set and b_ in free_set:
@@ -480,7 +519,7 @@ def analyze(L, res, log=print, overrides=None):
             fdeg[b] += 1
     loose = 0
     for x in range(N):
-        if flex_name(x) or WORKPIECE.search(names[x]):
+        if flex_name(x) or WORKPIECE.search(names[x]) or x in rot_side:
             continue
         # a screw that only touches a flexible part (the screws through a cable-chain end into the carriage)
         # is still screwed into the solid part right behind it
@@ -512,7 +551,8 @@ def analyze(L, res, log=print, overrides=None):
     # toolhead it sits in) is held by whatever it sits against, like a single loose part
     cadj = collections.defaultdict(set)
     for a, b in res:
-        if not flex_name(a) and not flex_name(b):
+        # (the product is not part of the cluster: a pusher's pad drawn touching the bottle it holds)
+        if not flex_name(a) and not flex_name(b) and not WORKPIECE.search(node_name[a]) and not WORKPIECE.search(node_name[b]):
             cadj[a].add(b)
             cadj[b].add(a)
     seen_c = set()
@@ -529,7 +569,7 @@ def analyze(L, res, log=print, overrides=None):
             if len(comp) > 8:
                 break
         seen_c |= comp
-        if len(comp) > 8 or any(WORKPIECE.search(names[q]) for q in comp if q < N):
+        if len(comp) > 8 or any(WORKPIECE.search(names[q]) for q in comp if q < N) or comp & rot_side:
             continue
         if any(fdeg[q] for q in comp):                # a sprocket in its chain: turns, not held
             continue
@@ -562,7 +602,9 @@ def analyze(L, res, log=print, overrides=None):
                     d_ = _pt_tri(Vq[q], Ti[k_][:1500], bd)
                     if d_ < bd:
                         best, bd, bq = i, d_, q
-        if best is not None and uf.f(best) != base_root:
+        # a floating bracket with a whole cylinder is bolted on even to the base: left loose, the barrel and
+        # its bracket would ride on the rod instead of the rod pushing out of a fixed barrel
+        if best is not None and (uf.f(best) != base_root or (len(comp) > 1 and has_cyl)):
             if len(comp) > 1 and has_cyl:
                 U("R1 loose part held by neighbour", bq, best)
             else:
@@ -622,6 +664,19 @@ def analyze(L, res, log=print, overrides=None):
             for q in comp:
                 U("R1 part on a cylinder rod end", q, r_)
             loose += 1
+    # a rotary actuator's output is one body: what is mounted on it (a gripper's jaws, their centring sleeves)
+    # turns with it
+    for a_, b_, _, _ in rot_out:
+        comp, st_ = {b_}, [b_]
+        while st_ and len(comp) <= 20:
+            for o in nbr_[st_.pop()]:
+                if o not in comp and o != a_ and not WORKPIECE.search(names[o]) and not flex_name(o):
+                    comp.add(o)
+                    st_.append(o)
+        if len(comp) > 20 or any(uf.f(q) == base_root or uf.f(q) == uf.f(a_) for q in comp):
+            continue
+        for q in comp:
+            U("R1 part on a rotary actuator output", q, b_)
     if loose:
         log(f"loose parts attached to their neighbour: {loose}")
     # R1 soldered: electronic components sit soldered / pressed on their board (a header pin in its plated
@@ -1201,6 +1256,11 @@ def analyze(L, res, log=print, overrides=None):
             joints.append(j)
     log(f"R8 bolted resting contacts: {bolted[0]}")
     log(f"rules: press-fit merged {pressfit}, suspect->fixed {len(suspect)}, kept {len(joints)}")
+    for a_, b_, o_, d_ in rot_out:                             # rotary actuator -> its output, driven
+        ga_, gb_ = uf.f(a_), uf.f(b_)
+        if ga_ != gb_:
+            joints.append(dict(g1=ga_, g2=gb_, kind="R", p=o_, d=d_, p2=o_.copy(), d2=d_.copy(), R1_0=np.eye(3),
+                               R2_0=np.eye(3), label=f"旋轉缸 rotary actuator（{names[a_][:24]}）", keys=[], exact=True))
     for i, b in bear.items():                                  # bearing: inner <-> outer revolute
         gi, go = uf.f(i), uf.f(b["outer"])
         if gi != go:
