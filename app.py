@@ -8,6 +8,7 @@ Pure Python standard library + numpy/scipy/matplotlib (no CAD software, no web f
 import http.server
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -17,7 +18,7 @@ import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-APP_VERSION = "1.4.1"                                         # the GitHub release this code is (shown bottom right)
+APP_VERSION = "1.5.0"                                         # the GitHub release this code is (shown bottom right)
 RES = getattr(sys, "_MEIPASS", HERE)                         # bundled resources (PyInstaller) or source folder
 _base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else HERE
 JOBS = os.environ.get("KINESIM_JOBS") or os.path.join(_base, "jobs")
@@ -404,10 +405,11 @@ def run_job(jid):
 # results of an earlier job on the same file are reused; bump these when the code that makes them changes
 GEOMETRY_VER = "5"          # leaves / meshes / contacts  (3: STEP length unit read, files in m / inch; 4: \X2\ names keep CJK;
                             # 5: CATIA AP203 parts, swept surfaces, solids apart in one part cut apart)
-ANALYSIS_VER = "50"         # mechanism recognition and sweeps (46: cam pairs, lead screw R6 / R11; 47: cylinders;
+ANALYSIS_VER = "51"         # mechanism recognition and sweeps (46: cam pairs, lead screw R6 / R11; 47: cylinders;
                             # 48: Festo, bottles as workpieces, rod-end parts; 49: rotary actuators, floating
                             # cylinder brackets held by the base; 50: parts fused with the cylinder's own mount
-                            # split along the stroke, stroke read from the cylinder's own parts)
+                            # split along the stroke, stroke read from the cylinder's own parts; 51: a rod-end
+                            # clevis read as resting faces is its pin, not bolted to what it drives)
 GEOMETRY_FILES = ("leaves.pkl", "meshes.pkl", "contacts.pkl")
 ANALYSIS_FILES = ("assessment.pkl", "assessment_meta.pkl", "assess_prep.pkl", "splits.pkl")
 
@@ -552,6 +554,10 @@ class H(http.server.SimpleHTTPRequestHandler):
             rest = parts[2:]
             if not rest or rest == [""]:
                 return self.send_html(PROGRESS)
+            if rest == ["outdated"]:          # analysed by an older version of the program than this one
+                o = _read_json(os.path.join(JOBS, jid, "status.json")) if os.path.exists(os.path.join(JOBS, jid, "status.json")) else {}
+                return self.send_json({"outdated": o.get("stage") == "完成" and o.get("analysis_ver") != ANALYSIS_VER,
+                                       "ver": o.get("analysis_ver"), "now": ANALYSIS_VER})
             if rest in (["view"], ["view", ""], ["view", "index.html"], ["view", "i18n.js"]):
                 return self.send_viewer_file((rest + [""])[1] or "index.html")      # always the current viewer, old jobs too
             fp = os.path.join(JOBS, jid, *rest)
@@ -583,6 +589,54 @@ class H(http.server.SimpleHTTPRequestHandler):
                 return self.send_json({"ok": True})
             except Exception as e:
                 return self.send_json({"ok": False, "error": repr(e)[:160]})
+        if len(parts) == 3 and parts[0] == "job" and parts[2] == "flowdir":      # line flow: the other entry end
+            jid = parts[1]
+            wd = os.path.join(JOBS, jid)
+            if ".." in jid or "/" in jid or "\\" in jid or not os.path.isdir(wd):
+                return self.send_error(404)
+            n = int(self.headers.get("Content-Length", 0))
+            try:
+                obj = json.loads(self.rfile.read(n).decode("utf-8") or "{}") if n else {}
+                _write_json(os.path.join(wd, "flow_dir.json"), {"reverse": bool(obj.get("reverse"))})
+                import lineflow
+                import analyze_layout
+                lineflow.build(wd, log=lambda *a: None)
+                sp = os.path.join(wd, "view", "scene.json")
+                sc = json.load(open(sp, encoding="utf-8"))
+                sc["flow"] = lineflow.view_data(wd, analyze_layout.load(wd)[0])
+                with open(sp, "w", encoding="utf-8") as fh:
+                    json.dump(sc, fh, ensure_ascii=False, separators=(",", ":"))
+                return self.send_json({"ok": True})
+            except Exception as e:
+                traceback.print_exc()
+                return self.send_json({"ok": False, "error": repr(e)[:200]})
+        if len(parts) == 3 and parts[0] == "job" and parts[2] == "showcase":     # presentation page (showcase.py)
+            jid = parts[1]
+            wd = os.path.join(JOBS, jid)
+            if ".." in jid or "/" in jid or "\\" in jid or not os.path.isdir(wd):
+                return self.send_error(404)
+            n = int(self.headers.get("Content-Length", 0))
+            try:
+                rec = json.loads(self.rfile.read(n).decode("utf-8") or "{}") if n else {}
+                import showcase
+                out = showcase.build(wd, rec if rec.get("frames") else None, log=lambda *a: None)
+                name = re.sub(r'[\\/:*?"<>|]', "_", os.path.splitext(_read_json(os.path.join(wd, "status.json")).get("name", "line"))[0])
+                # a copy in the user's Downloads folder, opened in the default browser (the desktop window
+                # does not download files)
+                dl = os.path.join(os.path.expanduser("~"), "Downloads")
+                dst = os.path.join(dl if os.path.isdir(dl) else wd, f"{name}_展示.html")
+                if os.environ.get("KINESIM_NO_OPEN"):          # testing: leave it in the job folder
+                    dst = out
+                else:
+                    shutil.copy2(out, dst)
+                    try:
+                        os.startfile(dst)
+                    except Exception:
+                        pass
+                return self.send_json({"ok": True, "url": f"/job/{jid}/{os.path.basename(out)}", "file": f"{name}_展示.html", "path": dst})
+            except Exception as e:
+                traceback.print_exc()
+                return self.send_json({"ok": False, "error": repr(e)[:200]})
         if len(parts) == 3 and parts[0] == "job" and parts[2] in ("delete", "ui", "reanalyze"):
             jid = parts[1]
             wd = os.path.join(JOBS, jid)

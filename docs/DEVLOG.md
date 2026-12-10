@@ -6,6 +6,33 @@ Newest first. Version numbers are the GitHub releases (from v1.0.0); the interna
 
 ---
 
+## v1.5.0 (internal v40.0) — 2026-12-10: presentation page, fix suggestions
+
+KineSim can now make a presentation page of the line running: one HTML file to send to anyone, which also plays on an old computer and over a slow connection. The workpiece simulation goes on past a problem, suggests a fix for it, and can run the line again with the fix in place.
+
+- **Presentation page (new, `showcase.py`, `lod.py`, `viewer/showcase.html`):**
+  - "🎬 Presentation Page" records the line running (workpiece simulation, line flow or all drives) and writes one HTML file that opens with a double click, without internet. It can be turned and zoomed, has a timeline, changeable materials, screenshots and video recording;
+  - the file arrives in order: a picture, a light model with the motion, then a detailed model. Playback starts once the light model is there, and a broken download after that does no harm;
+  - the light model is simplified by edge collapse within a small distance. On large lines, parts that cannot be seen from outside (bearings inside rollers) are left out of it;
+  - the page aims at 60 pictures per second and adjusts its own quality; without a usable graphics card it draws on the processor. The control bar shows the current rate;
+  - measured on a public filling line (model B), in a desktop browser without graphics acceleration: 0.9 MB, about 60 pictures per second; at 250 kbit/s the picture shows after 1.5 s and playback starts after 14 s.
+- **Workpiece simulation:**
+  - a problem no longer ends the run: skip it and go on (by hand or automatically), with a list of everything found at the end;
+  - fix suggestions: rollers to add in a gap, the shortest move for a part in the way, how far to move a station that sets the workpiece down off the middle (the amount can be edited). They are shown in green and can be applied for a new run; the STEP file is not changed;
+  - the workpiece is chosen from what is drawn on the line; a pallet with four drums and a bottle are new types; it can come in from either end;
+  - works on belt and chain lines too, not only on rollers;
+  - at a tipping station the workpiece slides by gravity and friction; free-turning rollers and wheels do not block it.
+- **Re-analyse:** a "↻" button analyses a file again with the current version, and results made by an older version say so. Manual corrections are kept.
+- **Line flow:** moves smoothly (it jumped from one stored frame to the next, 0.2 s apart); the entry end can be changed; hidden on roller lines, where the workpiece simulation does the job.
+- **Fixes:**
+  - a cylinder's rod-end clevis read as two flat faces is now its pin, so lifters driven through one move again;
+  - a line drawn with another axis than Y up (model B) is shown upright; left-over caps no longer hang in the air.
+- **Benchmark:** 360/360 pass.
+- **Limits:** the presentation page's own controls are in Chinese only. It has not been tried on a real phone or with a graphics card yet. It shows the motion, not the findings of the check.
+- Cached analyses are redone once after the update (analysis version 51).
+
+---
+
 ## v1.4.1 (internal v39.1) — 2026-12-09: line flow, cylinder rods fused into their mount
 
 Bottles can now be run along a filling line: KineSim finds the conveyor route and the stations by itself, runs the bottles through them and checks for collisions on the way. A cylinder whose rod ends inside the same part its body is mounted on is cut free, so it can move.

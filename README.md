@@ -93,7 +93,9 @@ Both side columns fold away, and **⛶ 3D Only** folds both.
 
 - **Select, then drag:** click a part (or a list item) to select it; only the selected part can be dragged along its motion. Dragging anywhere else turns the view, so an accidental drag never moves a part.
 - **Status markers:** by default only the items requiring attention get a dot in 3D. The marker button switches between *issues / all / off*.
-- **▶ Cycle All Drives** moves every powered mechanism back and forth. **▶ Simulate Flow** sends a virtual workpiece along the conveyor; it only appears when the model has conveyor rollers.
+- **▶ Cycle All Drives** moves every powered mechanism back and forth. **▶ Simulate Flow** sends a virtual workpiece along the conveyor (rollers, belt or chain). Problems on the way can be skipped, and many come with a suggested fix that can be applied for a new run.
+- **🎬 Presentation Page** records the line running and makes one HTML file to show others. It opens in a browser without internet and adjusts itself to slow computers and connections.
+- **↻** (re-analyse) runs the check again with the current version of the program; manual corrections are kept.
 - If you analyse a new revision of the same file, unchanged parts and mechanisms reuse the earlier results. Parts are matched by a fingerprint of their shape and position.
 
 ### Command line
@@ -162,6 +164,8 @@ Put an `overrides.json` file in the job folder to tell KineSim design intent it 
 | `fingerprint.py` | Part fingerprints: reuse unchanged results across revisions |
 | `cycle.py`, `dynamics.py` | Work cycles, rigid-body dynamics of the workpiece (gravity, friction) |
 | `viewer_export.py`, `viewer/index.html` | 3D preview data and the web viewer |
+| `lineflow.py` | Line flow: bottles through the stations of a filling line |
+| `showcase.py`, `lod.py`, `viewer/showcase.html` | Presentation page, mesh simplification |
 | `app.py`, `desktop.py`, `launcher.py` | Analysis pipeline and pages, desktop window, exe launcher |
 | `bench/` | Self-generating, self-grading solver benchmark |
 | `kinesim.py`, `keyframes.py`, `reuse.py`, `ai_layer.py`, … | Early prototypes: STL input, multi-pose inference, design reuse, AI hypothesis layer |

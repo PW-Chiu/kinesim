@@ -232,6 +232,12 @@ def export(wd, out_json, out_bin, target_tris=2_000_000):
         if abs(hax[0][k]) > 0.99 and k != 1:
             up = [0, 0, 0]
             up[k] = 1
+    elif flow and flow.get("up"):          # or the workpieces on its line stand along another axis (a CATIA line drawn Z-up)
+        fu = np.asarray(flow["up"], float)
+        k = int(np.argmax(np.abs(fu)))
+        if abs(fu[k]) > 0.99 and k != 1:
+            up = [0, 0, 0]
+            up[k] = int(np.sign(fu[k]))
     scene = {"bbox": [lo.tolist(), hi.tolist()], "up": up, "reps": rep_meta, "instances": instances,
              "markers": markers, "cycles": cycles, "title": "運動評估",
              "belts": [b for b in meta.get("belts", []) if b["belt"] not in ghosts],

@@ -204,6 +204,10 @@ def build_route(L, res, car, log=print):
     direction_known = bool(capped) and len(capped) < len(chain)
     if direction_known and np.mean(capped) < (len(chain) - 1) / 2:
         chain = chain[::-1]
+    if FORCE_REVERSE is not None:              # the user chose the other end (flow_dir.json)
+        if FORCE_REVERSE:
+            chain = chain[::-1]
+        direction_known = True
     P = Q[chain]
     P = _dp(P, 2.0)
     # stretch both ends to the end of the conveyor under the carriers
@@ -906,10 +910,19 @@ def simulate(L, F, wp, log=print):
     return dict(frames=frames, events=events, pitch=pitch, t_end=round(t, 1), out=out_count[0], cycle_s=cyc)
 
 
+FORCE_REVERSE = None
+
+
 def build(wd, log=print):
     """the line run of a finished analysis -> lineflow.pkl (None when there is no workpiece route)"""
     import analyze_layout as al
     import workpiece
+    import json
+    global FORCE_REVERSE
+    try:      # the end the workpieces come in from, as the user chose it: reversed against the automatic choice
+        FORCE_REVERSE = bool(json.load(open(os.path.join(wd, "flow_dir.json"), encoding="utf-8")).get("reverse"))
+    except Exception:
+        FORCE_REVERSE = None
     L, res = al.load(wd)
     wp = workpiece.install(wd, L, res)
     recs = pickle.load(open(os.path.join(wd, "assessment.pkl"), "rb"))
@@ -968,6 +981,14 @@ def view_data(wd, L):
         return None
     acts = F["acts"]
     hide = set(F["carriers"]) | set(F["riders"].values())
+    # caps drawn at the height of the caps on the bottles but not over one (left-over copies): they would hang in
+    # the air once the bottles move; caps waiting in a feeder are at another height and stay
+    rid = list(set(F["riders"].values()))
+    if rid:
+        upv = np.asarray(F["up"], float)
+        hgt = lambda i: float((L.lo[i] + L.hi[i]) @ upv / 2)
+        h0, shapes = np.median([hgt(i) for i in rid]), {(L.inst[i][2], L.names[i]) for i in rid}
+        hide |= {i for i in range(len(L.inst)) if (L.inst[i][2], L.names[i]) in shapes and abs(hgt(i) - h0) < 2.0}
     gids = {}
     for k, a in acts.items():
         for g in a["moving"]:
@@ -996,7 +1017,7 @@ def view_data(wd, L):
               for i in F["issues"]]
     obst = [{"name": o["name"], "s0": round(o["s0"], 1), "s1": round(o["s1"], 1), "depth": round(o["depth"], 1),
              "cap_only": o["cap_only"]} for o in F["obstacles"]]
-    return {"route": [[round(x, 2) for x in q] for q in F["route"]], "D": round(F["D"], 1), "tmpl": int(F["tmpl"]),
+    return {"route": [[round(x, 2) for x in q] for q in F["route"]], "up": [round(float(x), 5) for x in F["up"]], "D": round(F["D"], 1), "tmpl": int(F["tmpl"]),
             "tmpl_s": round(F["s"][F["tmpl"]], 2),
             "cap": int(F["cap_tmpl"]) if F.get("cap_tmpl") is not None else None,
             "cap_s": round(F["s"][F["cap_t"]], 2) if F.get("cap_t") is not None else None,

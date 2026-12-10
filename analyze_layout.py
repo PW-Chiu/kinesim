@@ -852,6 +852,51 @@ def analyze(L, res, log=print, overrides=None):
         if len(pr_) == 1 and pr_[0]["type"] == "trans" and abs(np.asarray(pr_[0]["dir"]) @ d) > np.cos(np.radians(3)):
             return jt_ + "（導軌）", pr_
         return None
+    # a cylinder's rod-end fitting (clevis, knuckle, rod eye) against the part it drives: the side face of the
+    # eye between the clevis plates.  Sampled thinly, the pin itself may be missed and the pair reads as two flat
+    # faces (rotation about their normal + sliding); that is not a bolted joint but the pin: a revolute about the
+    # eye's own bore axis (which lies along that normal)
+    def clevis_pin(prims, keys):
+        rots = [p_ for p_ in prims if p_["type"] == "rot"]
+        if len(rots) != 1:
+            return None
+        n_ = np.asarray(rots[0]["axis"], float)
+        n_ = n_ / max(np.linalg.norm(n_), 1e-12)
+        for key in keys:
+            if len(key) >= 3:
+                continue
+            for x in key[:2]:
+                if x >= N or not CLEVIS.search(names[x]) or CYL_BARREL.search(names[x]):
+                    continue
+                _, _, r_, M_ = L.inst[x]
+                R_, t_ = M_[:3, :3], M_[:3, 3]
+                c_ = (L.lo[x] + L.hi[x]) / 2
+                # the eye's bore: along the face normal (side face of the eye between clevis plates), or across
+                # it (the fitting's end face against the part, the pin crosswise through the eye; the threaded
+                # bore for the rod runs along the normal and is passed over then)
+                best = None
+                for fi in L.mesh[r_][2]:
+                    if fi.get("kind") != "cylinder" or float(fi.get("r", 0)) < 2.0:
+                        continue
+                    d_ = R_ @ np.asarray(fi["ez"], float)
+                    cs = abs(d_ @ n_)
+                    rank = 0 if cs > np.cos(np.radians(5)) else 1 if cs < np.sin(np.radians(5)) else None
+                    if rank is None:
+                        continue
+                    o_ = R_ @ np.asarray(fi["o"], float) + t_
+                    dist = np.linalg.norm(np.cross(c_ - o_, d_))
+                    if best is None or (rank, dist) < best[:2]:
+                        best = (rank, dist, o_, d_)
+                if best is not None and best[0] == 1:
+                    # crosswise pin: only if the fitting also has a bore square to it (the rod's thread)
+                    if not any(fi.get("kind") == "cylinder" and float(fi.get("r", 0)) >= 3.0 and
+                               abs((R_ @ np.asarray(fi["ez"], float)) @ best[3]) < np.sin(np.radians(5)) for fi in L.mesh[r_][2]):
+                        best = None
+                if best is not None:
+                    d_ = best[3] if best[0] == 1 else best[3] * np.sign(best[3] @ n_)
+                    return {"type": "rot", "axis": d_, "point": best[2], "pitch": 0.0}
+        return None
+
     # rule 2: zero-DOF contacts are rigid; iterate at group level
     for it in range(14):
         agg = collections.defaultdict(list)
@@ -908,6 +953,10 @@ def analyze(L, res, log=print, overrides=None):
                 g3 = guide_slide(real)
                 if g3 is not None:
                     jt, prims = g3
+            if len(prims) >= 3 and not alt:
+                pin = clevis_pin(prims, [x[2] for x in real])
+                if pin is not None:
+                    jt, prims = "樞轉（缸桿接頭銷）", [pin]
             gdof[(ga, gb)] = (jt, prims, [x[2] for x in lst])
             if not prims:
                 es = endstop_slide([x[2] for x in lst]) if any(GUIDED_CYL.search(node_name[x]) or SLIDE_HINT.search(node_name[x])

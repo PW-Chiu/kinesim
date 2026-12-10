@@ -96,6 +96,8 @@
     <button id="lineplay" class="tb" style="background:#2563eb;color:#fff" title="讓所有有動力的機構同時來回動作，檢視整台機器的基本運動狀態。">▶ 測試所有驅動機構</button>
     <button id="simplay" class="tb" style="display:none;background:#059669;color:#fff" title="放置虛擬工件沿滾筒前進並觸發各工站動作，檢查是否卡料或掉落。">▶ 模擬工件輸送</button>
     <button id="flowplay" class="tb" style="display:none;background:#7c3aed;color:#fff" title="工件沿輸送線前進，各工位依序擋瓶、作業、放行，檢查沿路與動作中的碰撞。">▶ 產線流程</button>
+    <button id="reana" class="tb tb3" title="用目前這一版的程式重新分析這個檔案（程式更新後用）；之前的修正（重新辨識、忽略的擋點）都會保留。">↻ 重新分析</button>
+    <button id="showrec" class="tb tb3" title="把目前播放中的動作（模擬工件輸送、產線流程或測試所有驅動機構）錄下來，做成給客戶看的展示頁：精細模型、材質、可互動，單一 HTML 檔直接開啟。沒有播放時，以各機構來回動作做展示。">🎬 製作展示頁</button>
     <label id="linespdwrap" class="tb2" style="display:none">速度<input id="linespd" type="range" min="-20" max="20" value="0" style="width:100px"><span id="linespdval" style="min-width:36px">×1.0</span></label>
     <label id="explwrap" class="tb2" title="把零件往外拉開，看得到裡面">爆炸圖<input id="expl" type="range" min="0" max="100" value="0" style="width:80px"></label>
     <button id="mktoggle" class="tb tb3" title="3D 畫面上的狀態圓點：只顯示需注意的項目／全部顯示／關閉">● 燈號：需注意</button>
@@ -174,19 +176,19 @@
   </div>
   </div>
 </div>
-<div id="simdlg" class="card" style="display:none;position:fixed;left:50%;top:90px;transform:translateX(-50%);z-index:40;padding:16px 18px;width:min(92vw,360px);font-size:14px">
-  <div style="font-weight:700;margin-bottom:8px">模擬工件輸送：設定虛擬工件</div>
-  <div style="color:#667;font-size:12.5px;margin-bottom:10px">虛擬工件從輸送線起點出發，沿滾筒前進；經過的滾筒與工站會依序動作，用來檢查是否卡料或掉落。</div>
+<div id="simdlg" class="card" style="display:none;position:fixed;left:16px;top:90px;z-index:40;padding:16px 18px;width:min(92vw,360px);font-size:14px">
+  <div id="simdlgT" style="font-weight:700;margin-bottom:8px">模擬工件輸送：設定虛擬工件</div>
+  <div id="simdlgI" style="color:#667;font-size:12.5px;margin-bottom:10px">虛擬工件從輸送線起點出發，沿滾筒前進；經過的滾筒與工站會依序動作，用來檢查是否卡料或掉落。</div>
   <div style="display:grid;grid-template-columns:auto 1fr;gap:8px 10px;align-items:center">
-    <span>類型</span><select id="wpType"><option value="pallet">棧板</option><option value="drum">桶</option><option value="box">箱</option></select>
+    <span>類型</span><select id="wpType"><option value="drum">桶（單個鐵桶）</option><option value="pallet4">棧板＋4 個 200L 鐵桶</option><option value="pallet">棧板（空）</option><option value="box">箱</option><option value="bottle">瓶</option></select>
     <span id="wpAl">長 (mm)</span><input id="wpA" type="number" value="1200">
     <span id="wpBl">寬 (mm)</span><input id="wpB" type="number" value="1000">
     <span>高 (mm)</span><input id="wpH" type="number" value="150">
     <span>速度 (mm/s)</span><input id="wpV" type="number" value="300">
-    <span>方向</span><label><input id="wpRev" type="checkbox"> 從另一端進入</label>
+    <span>方向</span><label><input id="wpRev" type="checkbox"> <span id="wpRevL">從另一端進入</span></label>
   </div>
-  <div id="simmsg" style="color:#b91c1c;font-size:12.5px;margin-top:8px"></div>
-  <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button id="simcancel">取消</button><button id="simgo" style="background:#059669;color:#fff;border:0;border-radius:8px;padding:6px 14px;font-weight:600">開始</button></div>
+  <div id="simentry" style="color:#047857;font-size:12.5px;margin-top:6px"></div><div id="simmsg" style="color:#b91c1c;font-size:12.5px;margin-top:8px"></div>
+  <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px"><button id="simnowp" style="display:none;margin-right:auto">不放工件，只展示機構動作</button><button id="simcancel">取消</button><button id="simgo" style="background:#059669;color:#fff;border:0;border-radius:8px;padding:6px 14px;font-weight:600">開始</button></div>
 </div>
 <div id="simstat" class="card" style="display:none;position:fixed;left:50%;transform:translateX(-50%);bottom:16px;z-index:30;padding:8px 12px;font-size:13px"></div>
 <div id="modal"><div id="mbox" class="card">
@@ -357,6 +359,7 @@ async function load() {
   for (const I of js.instances) { I.M = M4.fromModel(I.m); const R = js.reps[I.rep];
     I.c = [I.M[0]*R.c[0]+I.M[4]*R.c[1]+I.M[8]*R.c[2]+I.M[12], I.M[1]*R.c[0]+I.M[5]*R.c[1]+I.M[9]*R.c[2]+I.M[13], I.M[2]*R.c[0]+I.M[6]*R.c[1]+I.M[10]*R.c[2]+I.M[14]]; I.r = R.r; }
   js.byId = new Map(js.instances.map(I=>[I.id, I]));
+  js.nrep0 = js.reps.length;                       // reps added later are generated (the simulated workpiece)
   return js;
 }
 const GRAY = [0.74,0.76,0.80], ORANGE = [0.97,0.57,0.16], RED = [0.9,0.15,0.15], BLUE=[0.3,0.52,0.93], PAYCOL=[0.55,0.72,0.95];
@@ -711,6 +714,7 @@ function mainItems() {
   }
   if (sim && sim.alarm && sim.alarm.ids.length) { const bad = new Set(sim.alarm.ids);
     for (const it of out) if (it.id != null && bad.has(it.id)) it.col = RED; }
+  if (sim) fixItems(out);
   if (sim) out.push({rep: sim.rep, m: sim.W, col: sim.alarm ? RED : PAYCOL, a: 1});
   return out;
 }
@@ -719,6 +723,7 @@ let explode = 0, hoverM = null, hoverIds = new Set();
 function frameMain() {
   const hc = document.getElementById("hintcard"); if (hc) hc.style.display = sim || linePlay || pickMode || live ? "none" : "";
   let items = mainItems();
+  if (rec && rec.due) { rec.due = false; recCapture(items); }
   shownM.clear(); ghostIds.clear();
   for (const it of items) if (it.id != null) { if (it.m) shownM.set(it.id, it.m); if (it.a < 1) ghostIds.add(it.id); }
   if (hoverIds.size) for (const it of items) if (it.id != null && hoverIds.has(it.id) && it.col === GRAY) it.col = HOVERCOL;
@@ -943,6 +948,28 @@ function conveyorPath() {
   const spans = path.map(n => n.span).filter(x => x > 50).sort((x, y) => x - y);
   return {nodes: out, pitch, span: spans.length ? spans[Math.floor(spans.length / 2)] : 0};
 }
+// a belt or chain line (no rollers): the path the line flow found for its workpieces
+function flowPath() {
+  const F = D.flow; if (!F || !F.route || F.route.length < 2) return null;
+  const up = UP(), nodes = F.route.map((p, i) => { const q = F.route[Math.min(F.route.length - 1, i + 1)], r = F.route[Math.max(0, i - 1)];
+    let t = sub(q, r); t = sub(t, scl(up, dot(t, up))); return {p, ms: [], ax: norm(cross(Math.hypot(...t) > 1e-6 ? t : [1, 0, 0], up)), top: dot(p, up)}; });
+  return {nodes, pitch: 30, span: 0, belt: true, flow: true};
+}
+// a belt drawn as one part (no rollers, no line flow): along its longest level direction, over its top
+function beltPath() {
+  const up = UP(), B = D.instances.filter(I => /conveyor|輸送|输送|傳送帶|传送带|皮帶線|皮带线|transport ?band|förderband/i.test(I.name) && !/frame|架|motor|馬達|电机/i.test(I.name))
+    .sort((a, b) => b.r - a.r)[0]; if (!B) return null;
+  const V = D.reps[B.rep].V, M = B.M, P = [];
+  for (let i = 0; i < V.length; i += 3) P.push([M[0]*V[i]+M[4]*V[i+1]+M[8]*V[i+2]+M[12], M[1]*V[i]+M[5]*V[i+1]+M[9]*V[i+2]+M[13], M[2]*V[i]+M[6]*V[i+1]+M[10]*V[i+2]+M[14]]);
+  let e1 = Math.abs(up[0]) < 0.9 ? [1, 0, 0] : [0, 0, 1]; e1 = norm(sub(e1, scl(up, dot(e1, up)))); const e2 = cross(up, e1);
+  let c = [0, 0, 0]; for (const q of P) c = add(c, q); c = scl(c, 1 / P.length);
+  let xx = 0, xy = 0, yy = 0; for (const q of P) { const d = sub(q, c), x = dot(d, e1), y = dot(d, e2); xx += x*x; xy += x*y; yy += y*y; }
+  const th = 0.5 * Math.atan2(2 * xy, xx - yy), t = norm(add(scl(e1, Math.cos(th)), scl(e2, Math.sin(th))));
+  let a0 = 1e30, a1 = -1e30, top = -1e30; for (const q of P) { const a = dot(q, t); a0 = Math.min(a0, a); a1 = Math.max(a1, a); top = Math.max(top, dot(q, up)); }
+  const base = add(sub(c, scl(t, dot(c, t))), scl(up, top - dot(c, up))), n = 20, ax = norm(cross(t, up)), nodes = [];
+  for (let k = 0; k <= n; k++) nodes.push({p: add(base, scl(t, a0 + (a1 - a0) * k / n)), ms: [], ax, top});
+  return {nodes, pitch: 30, span: 0, belt: true};
+}
 function repMin(I, up) {                                         // lowest point of a part along "up"
   const R = D.reps[I.rep], M = I.M, V = R.V; let best = 1e30;
   const ux = M[0]*up[0]+M[1]*up[1]+M[2]*up[2], uy = M[4]*up[0]+M[5]*up[1]+M[6]*up[2], uz = M[8]*up[0]+M[9]*up[1]+M[10]*up[2];
@@ -957,19 +984,40 @@ function boxMesh(parts) {                                        // parts: [[x0,
     for (const q of [[0,1,3,2],[4,6,7,5],[0,4,5,1],[2,3,7,6],[0,2,6,4],[1,5,7,3]]) F.push(o+q[0],o+q[1],o+q[2], o+q[0],o+q[2],o+q[3]); }
   return {V: new Float32Array(V), F: new Uint32Array(F)};
 }
+function cylMesh(V, F, cx, cz, r, y0, y1, n) {                   // closed cylinder, axis up; appends to V, F
+  const o = V.length / 3;
+  for (let i = 0; i < n; i++) { const t = i / n * 2 * Math.PI; V.push(cx + r*Math.cos(t), y0, cz + r*Math.sin(t), cx + r*Math.cos(t), y1, cz + r*Math.sin(t)); }
+  V.push(cx, y0, cz, cx, y1, cz);
+  for (let i = 0; i < n; i++) { const j = (i + 1) % n;
+    F.push(o+2*i, o+2*i+1, o+2*j+1, o+2*i, o+2*j+1, o+2*j, o+2*n, o+2*j, o+2*i, o+2*n+1, o+2*i+1, o+2*j+1); }
+}
+function drumMesh(V, F, cx, cz, r, y0, y1) {                     // a steel drum: body, two rolling hoops, rims
+  const h = y1 - y0;
+  cylMesh(V, F, cx, cz, r, y0, y1, 72);
+  for (const f of [0.33, 0.67]) cylMesh(V, F, cx, cz, r + 6, y0 + h*f - 10, y0 + h*f + 10, 72);
+  for (const y of [y0, y1 - 14]) cylMesh(V, F, cx, cz, r + 4, y, y + 14, 72);
+}
 function workpieceMesh(type, A, B, H) {
-  if (type === "drum") { const V = [], F = [], n = 40, r = A / 2;
-    for (let i = 0; i < n; i++) { const t = i / n * 2 * Math.PI; V.push(r*Math.cos(t), 0, r*Math.sin(t), r*Math.cos(t), H, r*Math.sin(t)); }
-    V.push(0, 0, 0, 0, H, 0);
-    for (let i = 0; i < n; i++) { const j = (i + 1) % n; F.push(2*i, 2*i+1, 2*j+1, 2*i, 2*j+1, 2*j, 2*n, 2*j, 2*i, 2*n+1, 2*i+1, 2*j+1); }
-    return {V: new Float32Array(V), F: new Uint32Array(F)}; }
-  if (type === "box") return boxMesh([[-A/2, 0, -B/2, A/2, H, B/2]]);
-  const d = H * 0.3, w = B * 0.12;                               // pallet: deck on three runners
-  return boxMesh([[-A/2, H - d, -B/2, A/2, H, B/2], [-A/2, 0, -B/2, A/2, H - d, -B/2 + w],
-                  [-A/2, 0, -w/2, A/2, H - d, w/2], [-A/2, 0, B/2 - w, A/2, H - d, B/2]]);
+  const pallet = (V, F, h) => { const m = boxMesh([[-A/2, h*0.7, -B/2, A/2, h, B/2], [-A/2, 0, -B/2, A/2, h*0.7, -B/2 + B*0.12],
+                  [-A/2, 0, -B*0.06, A/2, h*0.7, B*0.06], [-A/2, 0, B/2 - B*0.12, A/2, h*0.7, B/2]]);   // deck on three runners
+    const o = V.length / 3; V.push(...m.V); for (const i of m.F) F.push(o + i); };
+  const out = (V, F, mats) => ({V: new Float32Array(V), F: new Uint32Array(F), mats: mats || null});
+  if (type === "drum") { const V = [], F = []; drumMesh(V, F, 0, 0, A/2 - 6, 0, H); return out(V, F); }
+  if (type === "bottle") { const V = [], F = [], r = A / 2;           // body, shoulder, neck
+    cylMesh(V, F, 0, 0, r, 0, H * 0.62, 48); cylMesh(V, F, 0, 0, r * 0.72, H * 0.62, H * 0.75, 48); cylMesh(V, F, 0, 0, Math.max(4, r * 0.4), H * 0.75, H, 32); return out(V, F); }
+  if (type === "box") return out(boxMesh([[-A/2, 0, -B/2, A/2, H, B/2]]).V, boxMesh([[-A/2, 0, -B/2, A/2, H, B/2]]).F);
+  if (type === "pallet4") {                                       // pallet with four 200 L drums (2 x 2)
+    const V = [], F = [], hp = Math.min(150, H * 0.25), r = Math.min(A, B) / 4 - 10;
+    pallet(V, F, hp); const np = F.length / 3;
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) drumMesh(V, F, sx * A/4, sz * B/4, r - 6, hp, H);
+    const mats = Array.from({length: F.length / 3}, (_, k) => k < np ? "pallet" : "work");
+    return out(V, F, mats); }
+  const V = [], F = []; pallet(V, F, H); return out(V, F, Array(F.length / 3).fill("pallet"));
 }
 function startSim(type, A, B, H, v, rev, pass2) {
-  const cp = conveyorPath(); if (!cp) return TT("找不到輸送滾筒（需要至少 3 個可自由轉動、軸線水平的滾筒）", "No conveyor rollers found (at least 3 freely turning rollers with horizontal axes are needed)");
+  const args0 = [type, A, B, H, v, rev];
+  const cp = conveyorPath() || flowPath() || beltPath(); if (!cp) return TT("找不到輸送線（需要至少 3 個可自由轉動、軸線水平的滾筒，或可辨識的輸送帶／鏈條路線）", "No conveyor found (at least 3 freely turning rollers with horizontal axes, or a belt / chain path that can be recognised, are needed)");
+  const rnd = type === "drum" || type === "bottle";
   if (!lineMap) lineMap = buildLineMap();
   const up = UP();
   // pass 1 looks at the line as stored and decides which end is the infeed; "enter from the other end" then
@@ -1019,24 +1067,27 @@ function startSim(type, A, B, H, v, rev, pass2) {
     const mean = a_ => a_.reduce((t_, x) => t_ + x.s, 0) / a_.length;
     const len_ = cum[cum.length-1];
     const wrong = !st.length ? false : lv.length && others.length ? mean(lv) < mean(others) : mean(st) < len_ / 2;
-    if (wrong !== !!rev) return startSim(type, A, B, H, v, rev, true);       // reversed list wanted
+    if (cp.flow && D.flow.direction_known ? !!rev : wrong !== !!rev) return startSim(type, A, B, H, v, rev, true);       // reversed list wanted
   }
   // the workpiece: no wider than the rollers it stands on (across the line: the drum's diameter, the
   // pallet's / box's width B; a pallet is also turned so its shorter side lies across the line)
   let warn = "";
-  if (type !== "drum" && B > A && cp.span && B > cp.span) { const t_ = A; A = B; B = t_; }
-  const across = type === "drum" ? A : B;
+  if (!rnd && B > A && cp.span && B > cp.span) { const t_ = A; A = B; B = t_; }
+  const across = rnd ? A : B;
   if (cp.span > 50 && across > cp.span) {
     warn = TT(`（工件寬 ${Math.round(across)} mm 大於滾筒長 ${Math.round(cp.span)} mm，已縮成 ${Math.round(cp.span)} mm）`, ` (workpiece width ${Math.round(across)} mm is more than the roller length ${Math.round(cp.span)} mm; reduced to ${Math.round(cp.span)} mm)`);
-    if (type === "drum") A = cp.span; else B = cp.span; }
+    if (rnd) A = cp.span; else B = cp.span; }
   // the workpiece: built along the first travel direction, standing on the rollers
   const dir0 = norm(sub(pts[Math.min(1, pts.length-1)], pts[0])), side = cross(dir0, up);
   const mesh = workpieceMesh(type, A, B, H);
   if (sim && sim.rep != null) { D.reps[sim.rep] = Object.assign(D.reps[sim.rep], mesh); main.vao[sim.rep] = null; }
   const rep = sim && sim.rep != null ? sim.rep : D.reps.push(mesh) - 1;
   
-  const half = (type === "drum" ? A : A) / 2;
+  const half = (rnd ? A : A) / 2;
   const len = cum[cum.length-1];
+  // a belt / chain line: its stations (stops, holders, filling and capping heads) are the line flow's; their
+  // timing and clearances were checked there, so here the workpiece passes them and their findings are shown
+  const flowSt = cp.flow ? (D.flow.stations || []).map(x => pass2 === true ? {lo: len - x.hi, hi: len - x.lo, lo0: x.lo, hi0: x.hi} : {lo: x.lo, hi: x.hi, lo0: x.lo, hi0: x.hi}) : [];
   const tan = s_ => { let t = sub(at(Math.min(len, s_ + 60)), at(Math.max(0, s_ - 60))); t = sub(t, scl(up, dot(t, up)));
     return Math.hypot(...t) > 1e-6 ? norm(t) : dir0; };
   // upright on the conveyor at p, facing along the line
@@ -1075,6 +1126,9 @@ function startSim(type, A, B, H, v, rev, pass2) {
     if (x.kind === "cyc") x.ref.drum.forEach(id => skip.add(id));
     else (x.ref.payload || []).forEach(p_ => p_.ids.forEach(id => skip.add(id))); }
   const wpn = new Set(((D.fix || {}).workpieces) || []);
+  for (const id of ((D.flow || {}).hide || [])) skip.add(id);          // the workpieces drawn on a belt / chain line
+  if (wpAuto) for (const I of D.instances) if (I.name === wpAuto.name) skip.add(I.id);   // the drawn workpieces it was taken from
+  if (cp.belt) for (const I of D.instances) if (/conveyor|輸送|输送|belt|皮帶|皮带|chain|鏈條|链条/i.test(I.name)) skip.add(I.id);   // the belt it rides on
   // a station's parts stand where its cycle starts and ends (the drawing may show it mid-stroke)
   const rest = new Map();
   for (const x of st) if (x.kind === "cyc") x.ref.groups.forEach((ids, gi) => { const P = M4.fromPose(x.ref.frames[0][gi]); ids.forEach(id => rest.set(id, P)); });
@@ -1092,9 +1146,22 @@ function startSim(type, A, B, H, v, rev, pass2) {
         const u = i / n_, w = j / n_, q = add(a, add(scl(sub(b, a), u), scl(sub(c, a), w)));
         const key = Math.floor(q[0]/GC) + "," + Math.floor(q[1]/GC) + "," + Math.floor(q[2]/GC);
         let cell = grid.get(key); if (!cell) grid.set(key, cell = []); cell.push(q[0], q[1], q[2], I.id); } } }
-  const halfW = (type === "drum" ? A : B) / 2;
-  const blockers = (W, ign) => {     // parts with surface points inside the workpiece at pose W
-    const ex = Math.max(A, B || 0, H), lo = [W[12]-ex, W[13]-ex, W[14]-ex], hi = [W[12]+ex, W[13]+ex, W[14]+ex];
+  const halfW = (rnd ? A : B) / 2;
+  // free-turning rollers and wheels (and the bearings / axles / nuts inside them): the workpiece pushing on
+  // one turns it and rolls past; it is not stopped there
+  const ROLLN = /滚轮|滾輪|滚筒|滾筒|PVC轮|PVC輪|托轮|托輪|导轮|導輪|roller|wheel/i;
+  const gridIds = new Set(); for (const cell of grid.values()) for (let i = 3; i < cell.length; i += 4) gridIds.add(cell[i]);
+  const rollers = [...gridIds].map(id => D.byId.get(id)).filter(I => I && ROLLN.test(I.name) && I.r < 600);
+  const free = new Set(rollers.map(I => I.id));
+  for (const id of gridIds) { const I = D.byId.get(id); if (!I || free.has(id)) continue;
+    if (rollers.some(R_ => I.r < R_.r * 2 && Math.hypot(...sub(I.c, R_.c)) < R_.r || I.r < R_.r * 0.5 && Math.hypot(...sub(I.c, R_.c)) < R_.r + I.r)) free.add(id);   // bearings, axle, its end bolts
+    // a wheel's own mounting plate / holder: the wheel stands out past it, so the workpiece meets the wheel first
+    else if (/(轮|輪|wheel|roller).*(安装|安裝|座|架|板|bracket|holder|mount)/i.test(I.name) && rollers.some(R_ => Math.hypot(...sub(I.c, R_.c)) < R_.r * 1.5 + I.r)) free.add(id); }
+  const blockers = (W, ign, only) => {     // parts with surface points inside the workpiece at pose W (only: just these parts)
+    // the cells under its own box (corners of x ±A/2, y 0..H, z ±half width, turned with it)
+    const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9], hz = rnd ? A / 2 : halfW;
+    for (const x of [-A / 2, A / 2]) for (const y of [0, H]) for (const z of [-hz, hz]) for (let k = 0; k < 3; k++) {
+      const w = W[12+k] + W[k]*x + W[4+k]*y + W[8+k]*z; if (w < lo[k]) lo[k] = w; if (w > hi[k]) hi[k] = w; }
     const ids = new Map();
     for (let gx = Math.floor(lo[0]/GC); gx <= Math.floor(hi[0]/GC); gx++)
       for (let gy = Math.floor(lo[1]/GC); gy <= Math.floor(hi[1]/GC); gy++)
@@ -1105,11 +1172,11 @@ function startSim(type, A, B, H, v, rev, pass2) {
             const x = d[0]*W[0]+d[1]*W[1]+d[2]*W[2], y = d[0]*W[4]+d[1]*W[5]+d[2]*W[6], z = d[0]*W[8]+d[1]*W[9]+d[2]*W[10];
             // lower than 15 mm above its bottom: roller tops, a fork's edge a few mm higher -- it rides over those
             if (y < 15 || y > H - 4) continue;
-            const inside = type === "drum" ? Math.hypot(x, z) < A / 2 - 4 : Math.abs(x) < A / 2 - 4 && Math.abs(z) < halfW - 4;
-            if (inside && !(ign && ign.has(cell[i+3]))) { const e = ids.get(cell[i+3]) || [0, 0]; e[0]++; e[1] = Math.max(e[1], y); ids.set(cell[i+3], e); } } }
+            const inside = rnd ? Math.hypot(x, z) < A / 2 - 4 : Math.abs(x) < A / 2 - 4 && Math.abs(z) < halfW - 4;
+            if (inside && !(ign && ign.has(cell[i+3])) && !(only && !only.has(cell[i+3]))) { const e = ids.get(cell[i+3]) || [0, 0]; e[0]++; e[1] = Math.max(e[1], y); ids.set(cell[i+3], e); } } }
     // a hit higher than 25 mm blocks it; 15-25 mm is a step it may or may not get over (reported, not stopped)
     const hits = [...ids].filter(([_, e]) => e[0] >= 3);
-    const block = hits.filter(([_, e]) => e[1] >= 25).map(([id]) => id);
+    const block = hits.filter(([id, e]) => e[1] >= 25 && !free.has(id)).map(([id]) => id);
     block.steps = hits.filter(([_, e]) => e[1] < 25).map(([id, e]) => [id, Math.round(e[1])]);
     return block; };
   // rollers that carry it: centre of mass must lie between two rollers under its footprint
@@ -1135,7 +1202,7 @@ function startSim(type, A, B, H, v, rev, pass2) {
   // spacing of the carrying rollers around s (for the "large gap" note)
   const gapAt = s_ => { let b_ = -1e9, a_ = 1e9; for (const r of rollS) { if (r <= s_ && r > b_) b_ = r; if (r > s_ && r < a_) a_ = r; } return [b_, a_]; };
   const unsupported = (s_, W_) => {
-    if (s_ < half + 1 || s_ > len - half - 1 || /nogap/.test(location.hash)) return false;      // nogap: testing only
+    if (cp.belt || s_ < half + 1 || s_ > len - half - 1 || /nogap/.test(location.hash)) return false;      // a belt carries it everywhere; nogap: testing only
     // (a station holds it only while it runs its cycle; rolling in or out past it, it needs rollers)
     // the outermost rim of its bottom does not carry it (a drum's chime, rounded edges): a roller has to be
     // at least 5 % (15 mm or more) inside the edge
@@ -1159,7 +1226,7 @@ function startSim(type, A, B, H, v, rev, pass2) {
             const d = [cell[i]-W[12], cell[i+1]-W[13], cell[i+2]-W[14]];
             const x = d[0]*W[0]+d[1]*W[1]+d[2]*W[2], y = d[0]*W[4]+d[1]*W[5]+d[2]*W[6], z = d[0]*W[8]+d[1]*W[9]+d[2]*W[10];
             if (y < -8 || y >= 15) continue;
-            const inside = type === "drum" ? Math.hypot(x, z) < A / 2 - edge : Math.abs(x) < A / 2 - edge && Math.abs(z) < halfW - edge;
+            const inside = rnd ? Math.hypot(x, z) < A / 2 - edge : Math.abs(x) < A / 2 - edge && Math.abs(z) < halfW - edge;
             if (!inside) continue;
             const a = x * tl[0] + z * tl[1];
             if (a < -r0) back = true; if (a > r0) ahead = true; } }
@@ -1169,10 +1236,157 @@ function startSim(type, A, B, H, v, rev, pass2) {
       z = W[2]*V[i]+W[6]*V[i+1]+W[10]*V[i+2]+W[14]; const h = x*up[0]+y*up[1]+z*up[2]; if (h < lo) lo = h; } return lo; };
   // gravity while it is on the conveyor: whatever its attitude, its lowest point rests on the roller tops
   const settle = (W, s_) => { const M = W.slice(), dz = dot(at(s_), up) - lowest(M); M[12] += up[0]*dz; M[13] += up[1]*dz; M[14] += up[2]*dz; return M; };
-  sim = {rep, at, atl, cum, len, nodes, st, v, half, pitch: cp.pitch, place, proj, settle, onRollers, hb: null, vz: 0, up, H, warn, off: [0,0,0], blockers, unsupported, restsOn, gapAt, gaps: new Set(), alarm: null, stIds, steps: new Map(), note: "", noteT: 0,
+  // fix suggestions (simFixes): the points of one part near the workpiece in its own frame, moving a part,
+  // and rollers added where the line has too wide a gap
+  const partPts = (id, W) => { const ex = Math.max(A, B || 0, H) + 600, out = [];
+    for (let gx = Math.floor((W[12]-ex)/GC); gx <= Math.floor((W[12]+ex)/GC); gx++)
+      for (let gy = Math.floor((W[13]-ex)/GC); gy <= Math.floor((W[13]+ex)/GC); gy++)
+        for (let gz = Math.floor((W[14]-ex)/GC); gz <= Math.floor((W[14]+ex)/GC); gz++) {
+          const cell = grid.get(gx + "," + gy + "," + gz); if (!cell) continue;
+          for (let i = 0; i < cell.length; i += 4) if (cell[i+3] === id) {
+            const d = [cell[i]-W[12], cell[i+1]-W[13], cell[i+2]-W[14]];
+            out.push([d[0]*W[0]+d[1]*W[1]+d[2]*W[2], d[0]*W[4]+d[1]*W[5]+d[2]*W[6], d[0]*W[8]+d[1]*W[9]+d[2]*W[10]]); } }
+    return out; };
+  const movePart = (id, v) => { const pts = [];
+    for (const cell of grid.values()) for (let i = cell.length - 4; i >= 0; i -= 4) if (cell[i+3] === id) {
+      pts.push(cell[i] + v[0], cell[i+1] + v[1], cell[i+2] + v[2]); cell.splice(i, 4); }
+    for (let i = 0; i < pts.length; i += 3) { const key = Math.floor(pts[i]/GC) + "," + Math.floor(pts[i+1]/GC) + "," + Math.floor(pts[i+2]/GC);
+      let cell = grid.get(key); if (!cell) grid.set(key, cell = []); cell.push(pts[i], pts[i+1], pts[i+2], id); } };
+  const addRoller = (p, span) => { rollS.push(proj(p).s); rollN.push({p, span, ms: [null]}); };
+  sim = {rep, at, atl, cum, len, nodes, st, v, half, pitch: cp.pitch, partPts, movePart, addRoller, rollN, edge, halfW, args: args0, belt: !!cp.belt, flowSt, place, proj, settle, onRollers, hb: null, vz: 0, up, H, warn, off: [0,0,0], blockers, unsupported, restsOn, gapAt, gaps: new Set(), alarm: null, stIds, steps: new Map(), note: "", noteT: 0, skipIds: new Set(), skipped: [], auto: simAuto, alarmT: 0,
          s: half, s0: half, rot: null, W0: place(atl(half), half), W: place(atl(half), half), cur: null, mt: new Map(), ct: new Map(), active: new Set(), lap: 0};
   for (const x of st) { x.done = false; x.t = 0; }
+  for (const f of simFixes) if (f.applied) applyFix(sim, f);       // suggestions the user applied stay applied
   return null;
+}
+// ---------------------------------------------------------------- fix suggestions for the problems found
+// A gap: how many rollers to add and where (spacing the workpiece's base can span).  A blocking part: the
+// shortest move (left / right / down / up) that clears the workpiece's path.  Shown as see-through green
+// parts; "apply and re-run" puts them in the simulation (not in the STEP file) and runs the line again.
+let simFixes = [];
+const FIXCOL = [0.13, 0.78, 0.45];
+const trM = v => { const M = M4.ident(); M[12] = v[0]; M[13] = v[1]; M[14] = v[2]; return M; };
+const trX = (M, v) => { const X = new Float32Array(M); X[12] += v[0]; X[13] += v[1]; X[14] += v[2]; return X; };
+function applyFix(S, f) {
+  if (f.kind === "roll") for (const r of f.rollers) S.addRoller(r.p, r.span);
+  else if (f.kind === "guide") (S.guides || (S.guides = new Set())).add(f.st);
+  else if (f.kind === "station") { (S.cycShift || (S.cycShift = new Map())).set(f.cyc, f.v); for (const id of f.ids) S.movePart(id, f.v);
+    for (const x of S.st) if (x.ref === f.cyc) { x.seat = add(x.seat, f.v); x.s = S.proj(x.seat).s; }     // it works on the workpiece there
+    S.st.sort((a, b) => a.s - b.s); }
+  else for (const mv of f.moves) S.movePart(mv.id, mv.v);
+}
+function fixCenter(f) {
+  if (f.kind === "roll") return f.rollers[Math.floor(f.rollers.length / 2)].p;
+  const ids = f.kind === "move" ? f.moves.map(m => m.id) : f.ids || [], v = f.kind === "move" ? f.moves[0].v : f.v || [0, 0, 0];
+  const Is = ids.map(id => D.byId.get(id)).filter(Boolean); if (!Is.length) return null;
+  return add(scl(Is.reduce((a, I) => add(a, I.c), [0, 0, 0]), 1 / Is.length), v);
+}
+function lookAtFix(f) { const c = f && fixCenter(f); if (!c) return;
+  main.cam.target = c; main.cam.dist = Math.min(Math.max(main.cam.dist, 2200), 3500); frameMain(); }
+function makeFix(S, a) {
+  if (a.kind === "gap") {
+    const [g0, g1] = S.gapAt(S.s); if (g0 < -1e8 || g1 > 1e8) return null;
+    const reach = S.half - S.edge, p = 0.8 * reach, n = Math.max(1, Math.ceil((g1 - g0) / p) - 1), sp = (g1 - g0) / (n + 1);   // fewest rollers, with margin
+    const pg = S.at((g0 + g1) / 2); let tpl = null, bd = 1e30;
+    for (const r of S.rollN) if (r.ms[0]) { const d = Math.hypot(...sub(r.p, pg)); if (d < bd) { bd = d; tpl = r; } }
+    if (!tpl) return null;
+    const ids = tpl.ms.flatMap(m => m.bodies.flat()), rollers = [];
+    for (let k = 1; k <= n; k++) { const p_ = S.at(g0 + k * sp), d = sub(p_, tpl.p);
+      rollers.push({p: p_, span: tpl.span, inst: ids.map(id => D.byId.get(id)).filter(Boolean).map(I => {
+        const M = new Float32Array(I.M); M[12] += d[0]; M[13] += d[1]; M[14] += d[2]; return {id: I.id, rep: I.rep, m: M}; })}); }
+    return {kind: "roll", rollers, text: TT(`建議：在 ${(g0/1000).toFixed(2)}–${(g1/1000).toFixed(2)} m 之間加 ${n} 支滾筒（目前間距 ${Math.round(g1 - g0)} mm → ${Math.round(sp)} mm；底面 ${Math.round(2 * S.half)} mm 的工件，滾筒間距需 ≤ ${Math.round(reach)} mm）`,
+      `Suggestion: add ${n} roller(s) between ${(g0/1000).toFixed(2)} and ${(g1/1000).toFixed(2)} m (gap ${Math.round(g1 - g0)} mm → ${Math.round(sp)} mm; a workpiece with a ${Math.round(2 * S.half)} mm base needs rollers ≤ ${Math.round(reach)} mm apart)`)};
+  }
+  // pushed to one side by the station it just left: the parts it then runs into are not the problem
+  const off = Math.hypot(...S.off);
+  if (a.kind === "block" && S.lastSt && off > 80 && S.lastSt.kind === "cyc") {
+    // the station it just left set it down off the middle (its cradle is not in line with the rollers):
+    // move the whole station across, by that much, toward the middle of the line
+    // the machine: its moving parts and the fixed parts standing within its own footprint (its frame, its
+    // feet); feet and brackets outside it hold up the conveyor next to it and stay where they are
+    const c = S.lastSt, v = scl(S.off, -1), mm = Math.round(off);
+    const bbH = ids_ => { const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+      for (const id of ids_) { const I = D.byId.get(id); if (!I) continue; const Vv = D.reps[I.rep].V, M = I.M;
+        for (let i = 0; i < Vv.length; i += 3) for (let k = 0; k < 3; k++) { const x = M[k]*Vv[i]+M[4+k]*Vv[i+1]+M[8+k]*Vv[i+2]+M[12+k]; if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; } }
+      return [lo, hi]; };
+    const gnd = c.ref.groups[c.ref.ground] || [], mov = c.ref.groups.filter((g, gi) => gi !== c.ref.ground).flat();
+    const big = gnd.map(id => D.byId.get(id)).filter(Boolean).sort((a, b) => b.r - a.r)[0];
+    const [lo, hi] = bbH(mov.concat(big ? [big.id] : [])), upv = D.up || [0, 1, 0];
+    const inFoot = id => { const I = D.byId.get(id); if (!I) return false;
+      for (let k = 0; k < 3; k++) if (Math.abs(upv[k]) < 0.5 && (I.c[k] < lo[k] - 60 || I.c[k] > hi[k] + 60)) return false; return true; };
+    const ids = mov.concat(gnd.filter(inFoot)), left = gnd.length - gnd.filter(inFoot).length;
+    const rest = new Map(); c.ref.groups.forEach((g, gi) => { const P = M4.fromPose(c.ref.frames[0][gi]); g.forEach(id => rest.set(id, P)); });
+    // the amount is editable (along the line / toward the middle): the user knows how the machine is set up
+    const tDir = norm(sub(S.at(Math.min(S.len, c.s + 100)), S.at(Math.max(0, c.s - 100)))), inDir = norm(v);
+    // the least move that lets the workpiece leave freely: the station moved by d puts the workpiece d
+    // nearer the middle; try its way out past the station's parts (moved) and everything else
+    const own = new Set(ids), nx = S.st.find(x => !x.done && x !== c), ign0 = new Set(S.skipIds);
+    if (nx) S.stIds.get(nx).forEach(id => ign0.add(id));
+    const clear = d => { const o = add(S.off, scl(inDir, d)), sh = scl(inDir, d);
+      for (let q = c.s; q <= S.len - S.half; q += 40) {                       // up to the next station or the end
+        if (nx && nx.s - q < S.half * 1.2) break;
+        const W = (S.onRollers(q, o) || S.place(S.atl(q), q)).slice(); W[12] += o[0]; W[13] += o[1]; W[14] += o[2];
+        const ig = new Set(ign0); own.forEach(id => ig.add(id));
+        if (S.blockers(W, ig).length) return false;                              // the rest of the line
+        if (q - c.s >= S.half * 0.35) { const W2 = W.slice(); W2[12] -= sh[0]; W2[13] -= sh[1]; W2[14] -= sh[2];
+          if (S.blockers(W2, S.skipIds, own).length) return false; } }            // the station's own parts, moved
+      return true; };
+    let need = null; for (let d = 0; d <= mm + 100; d += 10) if (clear(d)) { need = d; break; }
+    const amt = need == null ? mm : need, feet = left ? TT(`；不在它底下的 ${left} 個固定件（例如撐著旁邊輸送線的腳座）不動`, `; ${left} fixed part(s) not under it (such as feet holding up the conveyor beside it) stay`) : "";
+    return {kind: "station", cyc: c.ref, ids, v: scl(inDir, amt), rest, tDir, inDir, along: 0, across: amt, text: (need == null
+      ? TT(`建議：把整台工站（${(c.s/1000).toFixed(2)} m，${ids.length} 個零件）往輸送線中心方向平移，讓它的承座對齊滾筒中心（試到 ${mm + 100} mm 仍會撞到，請自己調整移動量）`, `Suggestion: move the whole station (${(c.s/1000).toFixed(2)} m, ${ids.length} parts) toward the middle of the line so its cradle lines up with the rollers (it still hits something up to ${mm + 100} mm; adjust the amount yourself)`)
+      : TT(`建議：把整台工站（${(c.s/1000).toFixed(2)} m，${ids.length} 個零件）往輸送線中心方向平移 ${amt} mm（剛好讓工件出站不撞到的最小量）。現在工件在這個工站動作時滑向承座，回位後停在偏離中心 ${mm} mm 的位置，出站時撞到旁邊的零件`,
+           `Suggestion: move the whole station (${(c.s/1000).toFixed(2)} m, ${ids.length} parts) ${amt} mm toward the middle of the line (the least move that lets the workpiece leave without hitting anything). Now the workpiece slides into the cradle while the station works, is left ${mm} mm off the middle and runs into the parts beside it on its way out`)) + feet}; }
+  if (a.kind === "block" && S.lastSt && off > 80) { const c = S.lastSt, nm = String(c.name).slice(0, 20);
+    return {kind: "guide", st: Math.round(c.s), text: TT(`工件離開工站（${(c.s/1000).toFixed(2)} m）時偏離輸送線中心 ${Math.round(off)} mm（工站動作時滑向一側，回位後沒有回到中間），之後才撞到旁邊的零件。建議在這個工站出口加導正機構或導板，把工件推回輸送線中央`,
+      `When the workpiece leaves the station (${(c.s/1000).toFixed(2)} m) it is ${Math.round(off)} mm off the line's centre (it slid to one side while the station worked and did not come back), and then runs into the parts beside it. Suggestion: a centring guide or guide plates at this station's exit, to push it back to the middle`)}; }
+  if (a.kind === "block" && a.ids.length) {
+    const W = S.W, hw = S.halfW, H = S.H, moves = [], txt = [];
+    const ax = {r: [W[8], W[9], W[10]], u: [W[4], W[5], W[6]]};
+    for (const id of a.ids.slice(0, 3)) {
+      const P = S.partPts(id, W); let zmin = 1e9, zmax = -1e9, ylo = 1e9, yhi = -1e9;
+      for (const [x, y, z] of P) { if (Math.abs(x) > S.half + 600) continue;
+        if (y > 15 && y < H - 4) { zmin = Math.min(zmin, z); zmax = Math.max(zmax, z); }
+        if (Math.abs(z) < hw + 10) { ylo = Math.min(ylo, y); yhi = Math.max(yhi, y); } }
+      if (zmin > 1e8) continue;
+      const c = [[hw + 10 - zmin, ax.r, 1, TT("往右移（順著輸送方向看）", "move right (looking downstream)")],
+                 [zmax + hw + 10, ax.r, -1, TT("往左移（順著輸送方向看）", "move left (looking downstream)")],
+                 [yhi - 10, ax.u, -1, TT("降低", "lower it by")], [H + 10 - ylo, ax.u, 1, TT("升高", "raise it by")]].filter(q => q[0] > 0 && q[0] < 1500);
+      if (!c.length) continue;
+      c.sort((x, y) => x[0] - y[0]); const [dd, vv, sg, word] = c[0], amt = Math.ceil(dd / 5) * 5;
+      moves.push({id, v: scl(vv, sg * amt)});
+      txt.push(TT(`「${(D.byId.get(id) || {}).name}」${word} ${amt} mm`, `"${(D.byId.get(id) || {}).name}": ${word} ${amt} mm`)); }
+    if (!moves.length) return null;
+    return {kind: "move", moves, text: TT(`建議：${txt.join("；")}，讓出工件通道（工件寬 ${Math.round(2 * hw)} mm、高 ${Math.round(H)} mm）`,
+      `Suggestion: ${txt.join("; ")}, to clear the workpiece's path (workpiece ${Math.round(2 * hw)} mm wide, ${Math.round(H)} mm high)`)};
+  }
+  return null;
+}
+function fixList() {                                              // applied + still only suggested
+  const S = sim, out = simFixes.slice();
+  if (S) { for (const x of S.skipped) if (x.fix && !x.fix.applied) out.push(x.fix);
+    if (S.alarm && S.alarm.fix && !S.alarm.fix.applied) out.push(S.alarm.fix); }
+  return out;
+}
+function fixItems(out) {                                          // the suggestions drawn in the line simulation
+  // suggested: a see-through green copy where it would go (pulsing), the machine itself untouched;
+  // applied: the parts themselves moved there, drawn green (added rollers: solid green)
+  const pulse = 0.35 + 0.2 * Math.sin(performance.now() / 250), shift = new Map();
+  for (const f of fixList()) {
+    if (f.kind === "roll") { for (const r of f.rollers) for (const it of r.inst) out.push({rep: it.rep, m: it.m, col: FIXCOL, a: f.applied ? 1 : pulse, fixId: f.applied ? it.id : null}); continue; }
+    const mv = f.kind === "move" ? f.moves : f.kind === "station" ? f.ids.map(id => ({id, v: f.v})) : [];
+    for (const x of mv) {
+      if (f.applied) { shift.set(x.id, x.v); continue; }
+      const I = D.byId.get(x.id); if (!I) continue;
+      const base = f.rest && f.rest.get(x.id) ? M4.mul(f.rest.get(x.id), I.M) : I.M;
+      out.push({rep: I.rep, m: trX(base, x.v), col: FIXCOL, a: pulse}); } }
+  if (shift.size) for (const it of out) if (it.id != null && shift.has(it.id)) { it.m = trX(it.m, shift.get(it.id)); it.col = FIXCOL; }
+}
+function applyFixes(list) {
+  const S = sim; if (!S) return;
+  for (const f of list) if (f && !f.applied) { f.applied = true; simFixes.push(f); applyFix(S, f); }
+  S.skipIds = new Set(); S.gaps = new Set(); S.steps = new Map();
+  simRestart(S); simStatus(); frameMain();
 }
 function latchPay(m, fr, cur) {                                  // how a station moves the workpiece (pick up, carry, set down)
   const p = (m.payload || []).find(q => Math.sign(fr[0]) === q.dir) || (cur.lastPay && Math.abs(fr[0]) < 1e-9 ? cur.lastPay : null);
@@ -1184,21 +1398,72 @@ function latchPay(m, fr, cur) {                                  // how a statio
   if (p.release != null && s_ > Math.abs(p.release)) { cur.rel = M4.fromPose(p.rpose); return cur.rel; }
   const Bm = M4.fromPose(fr[p.body+1]); return p.pinv ? M4.mul(Bm, M4.fromPose(p.pinv)) : Bm;
 }
-function simRestart(S) { S.alarm = null; S.hb = null; S.vz = 0; S.lap++; S.s = S.half; S.s0 = S.half; S.rot = null; S.gone = 0; S.off = [0,0,0]; S.W0 = S.place(S.atl(S.half), S.half); S.W = S.W0;
+function simRestart(S) { (S.flowSt || []).forEach(z => z.seen = false); S.guide = null; S.lastSt = null; S.skipped = []; S.alarm = null; S.hb = null; S.vz = 0; S.lap++; S.s = S.half; S.s0 = S.half; S.rot = null; S.gone = 0; S.off = [0,0,0]; S.W0 = S.place(S.atl(S.half), S.half); S.W = S.W0;
   S.mt.clear(); S.ct.clear(); for (const x of S.st) { x.done = false; x.t = 0; } }
 function simStatus() { const S = sim, el = document.getElementById("simstat");
   el.style.background = S.alarm ? "#dc2626" : S.noteT > 0 ? "#f59e0b" : ""; el.style.color = S.alarm || S.noteT > 0 ? "#fff" : "";
-  if (S.alarm) { el.textContent = "⚠ " + S.alarm.msg + TT("（按「停止模擬」後可重新開始）", " (press \"Stop simulation\" to start again)"); return; }
+  if (S.alarm) {
+    const end = S.alarm.kind === "end", sk = S.skipped.length;
+    if (!("fix" in S.alarm)) S.alarm.fix = end ? null : makeFix(S, S.alarm);
+    const fx = S.alarm.fix, pend = S.skipped.filter(x => x.fix && !x.fix.applied).length, nap = simFixes.length;
+    const btn = (k, t) => `<button data-sim="${k}" style="background:#fff;color:#047857;border:0;border-radius:6px;padding:3px 10px;font-weight:600">${t}</button>`;
+    const look = i => `<button data-sim="look" data-i="${i}" style="background:#ecfdf5;color:#047857;border:0;border-radius:6px;padding:1px 8px;font-size:12px">${TT("📍 看位置", "📍 Show me")}</button>`;
+    const amt = (f, i) => f.kind !== "station" || f.applied ? "" : `<br>　${TT("自己調整移動量：沿輸送方向往前", "Adjust the move: forward along the line")} <input data-fx="${i}" data-ax="along" type="number" step="10" value="${f.along}" style="width:70px"> mm，` +
+      `${TT("往輸送線中心", "toward the middle")} <input data-fx="${i}" data-ax="across" type="number" step="10" value="${f.across}" style="width:70px"> mm <small>${TT("（負數＝反方向；綠色預覽即時跟著動）", "(negative = the other way; the green preview follows)")}</small>`;
+    if (end && !sk && nap) el.style.background = "#059669";
+    el.innerHTML = (end && !sk && nap ? "✔ " + TT(`整線跑完沒有問題（已套用 ${nap} 項修正建議，綠色半透明＝修改處）`, `Whole line done without problems (${nap} suggestion(s) applied; see-through green = the changes)`) : `⚠ ${esc(S.alarm.msg)}`) +
+      (fx ? `<div style="margin-top:4px;background:rgba(255,255,255,.16);border-radius:6px;padding:4px 8px">💡 ${esc(fx.text)}${amt(fx, "a")}<br><small>${fx.kind === "guide" ? "" : TT("畫面上閃爍的綠色半透明零件＝建議的改法", "the flashing see-through green parts = the suggested change")}</small> ${fx.kind === "guide" ? "" : look("a")}</div>` : "") +
+      (end && sk ? `<div style="margin-top:4px;max-height:40vh;overflow:auto;text-align:left">${TT(`整線跑完，途中跳過 ${sk} 個問題：`, `Whole line done; ${sk} problem(s) skipped on the way:`)}<br>` +
+        S.skipped.map((x, i) => `${i + 1}. ${esc(x.msg)}` + (x.fix ? `<br>　💡 ${esc(x.fix.text)} ${x.fix.kind === "guide" ? "" : look(i)}${amt(x.fix, i)}` : TT("<br>　（這類問題需人工判斷，沒有自動建議）", "<br>　(no automatic suggestion for this kind of problem)"))).join("<br>") + `</div>` : "") +
+      (end && !sk && nap ? `<div style="margin-top:4px;text-align:left">` + simFixes.map((f, i) => `${i + 1}. ${esc(f.text)} ${f.kind === "guide" ? "" : look("f" + i)}`).join("<br>") + `</div>` : "") +
+      `<div style="margin-top:6px;display:flex;gap:6px;justify-content:center;flex-wrap:wrap">` +
+      (fx ? btn("fix", TT("套用建議並重跑 ↻", "Apply and re-run ↻")) : "") +
+      (end && pend ? btn("fixall", TT(`套用全部 ${pend} 項建議並重跑 ↻`, `Apply all ${pend} suggestion(s) and re-run ↻`)) : "") +
+      (end && nap ? `<button data-sim="fixclear" style="background:transparent;color:#fff;border:1px solid #fff;border-radius:6px;padding:3px 10px">${TT("取消已套用的修正", "Undo the applied fixes")}</button>` : "") +
+      `<button data-sim="skip" style="background:#fff;color:#b91c1c;border:0;border-radius:6px;padding:3px 10px;font-weight:600">${end ? TT("再跑一次 ▶", "Run again ▶") : TT("跳過，繼續模擬 ▶", "Skip and continue ▶")}</button>` +
+      `<button data-sim="auto" style="background:transparent;color:#fff;border:1px solid #fff;border-radius:6px;padding:3px 10px">${S.auto ? TT("自動跳過：開", "Auto-skip: on") : TT("自動跳過：關", "Auto-skip: off")}</button></div>`;
+    return; }
   if (S.noteT > 0) { el.textContent = "⚠ " + S.note; return; }
-  el.textContent = S.gone > 0 ? TT("工件已離開輸送線，稍後放入下一個", "The workpiece has left the line; the next one comes shortly") : S.cur ? TT(`工站動作中：${String(S.cur.name).slice(0, 28)}（${(S.cur.t/1000).toFixed(1)} / ${(S.cur.dur/1000).toFixed(1)} 秒）`, `Station working: ${String(S.cur.name).slice(0, 28)} (${(S.cur.t/1000).toFixed(1)} / ${(S.cur.dur/1000).toFixed(1)} s)`)
-    : TT(`輸送中：${(S.s/1000).toFixed(2)} / ${(S.len/1000).toFixed(2)} m　工站 ${S.st.filter(x => x.done).length}/${S.st.length}`, `Conveying: ${(S.s/1000).toFixed(2)} / ${(S.len/1000).toFixed(2)} m   stations ${S.st.filter(x => x.done).length}/${S.st.length}`) + (S.warn || ""); }
+  el.textContent = (S.skipped.length ? TT(`［已跳過 ${S.skipped.length} 個問題］`, `[${S.skipped.length} skipped] `) : "") + (S.gone > 0 ? TT("工件已離開輸送線，稍後放入下一個", "The workpiece has left the line; the next one comes shortly") : S.cur ? TT(`工站動作中：${String(S.cur.name).slice(0, 28)}（${(S.cur.t/1000).toFixed(1)} / ${(S.cur.dur/1000).toFixed(1)} 秒）`, `Station working: ${String(S.cur.name).slice(0, 28)} (${(S.cur.t/1000).toFixed(1)} / ${(S.cur.dur/1000).toFixed(1)} s)`)
+    : TT(`輸送中：${(S.s/1000).toFixed(2)} / ${(S.len/1000).toFixed(2)} m　工站 ${S.st.filter(x => x.done).length}/${S.st.length}`, `Conveying: ${(S.s/1000).toFixed(2)} / ${(S.len/1000).toFixed(2)} m   stations ${S.st.filter(x => x.done).length}/${S.st.length}`) + (S.warn || "")); }
+// a problem the user wants to look past: note it, put the workpiece back in the middle of the line just beyond
+// it, and go on, so the rest of the line can still be seen.  Blocking parts are let through from then on.
+let simAuto = false;
+function simSkip() {
+  const S = sim; if (!S || !S.alarm) return;
+  const a = S.alarm;
+  if (a.kind === "end") { S.alarm = null; S.gone = 600; return simStatus(); }       // then the next workpiece
+  if (!("fix" in a)) a.fix = makeFix(S, a);
+  S.skipped.push({msg: a.msg, s: S.s, kind: a.kind, fix: a.fix});
+  S.alarm = null; S.hb = null; S.vz = 0; S.rot = null; S.off = [0, 0, 0];
+  if (a.kind === "block") for (const id of a.ids) S.skipIds.add(id);
+  if (a.kind === "off") S.s = a.at;
+  if (a.kind === "gap") {                                         // on to where the rollers carry it again
+    let s_ = S.s; while (s_ < S.len - S.half && S.unsupported(s_, S.place(S.atl(s_), s_))) s_ += 10;
+    S.s = Math.min(s_ + 10, S.len - S.half); }
+  S.s0 = S.s; S.W0 = S.place(S.atl(S.s), S.s); S.W = S.W0.slice();
+  simStatus(); frameMain();
+}
+document.getElementById("simstat").addEventListener("input", e => { const el = e.target.closest("[data-fx]"); if (!el || !sim) return;
+  const i = el.dataset.fx, f = i === "a" ? sim.alarm && sim.alarm.fix : (sim.skipped[+i] || {}).fix; if (!f || f.kind !== "station") return;
+  f[el.dataset.ax] = +el.value || 0; f.v = add(scl(f.tDir, f.along), scl(f.inDir, f.across)); frameMain(); });
+document.getElementById("simstat").addEventListener("click", e => { const b = e.target.closest("[data-sim]"); if (!b || !sim) return;
+  const k = b.dataset.sim;
+  if (k === "look") { const i = b.dataset.i, S = sim;
+    lookAtFix(i === "a" ? S.alarm && S.alarm.fix : i[0] === "f" ? simFixes[+i.slice(1)] : (S.skipped[+i] || {}).fix); return; }
+  if (k === "skip") simSkip();
+  else if (k === "fix") applyFixes([sim.alarm && sim.alarm.fix]);
+  else if (k === "fixall") applyFixes(sim.skipped.map(x => x.fix));
+  else if (k === "fixclear") { simFixes = []; const S = sim; startSim(...S.args); simStatus(); frameMain(); }
+  else { simAuto = sim.auto = !sim.auto; simStatus(); } });
 function stepSim(dt) {
   const S = sim; S.active.clear();
   if (S.gone > 0) { S.gone -= dt; if (S.gone <= 0) simRestart(S); return simStatus(); }
   if (S.cur) { const c = S.cur; c.t = Math.min(c.t + dt, c.dur); let Dm = null;
     if (c.kind === "cyc") { S.ct.set(c.ref, c.t); S.active.add(c.ref);
       const n = c.ref.frames.length, f = Math.min(n - 1, Math.floor(c.t / 1000 / (c.ref.dt || 0.033)));
-      Dm = M4.mul(M4.fromPose(c.ref.frames[f][c.ref.groups.length]), c.inv0); }      // motion since the cycle started
+      Dm = M4.mul(M4.fromPose(c.ref.frames[f][c.ref.groups.length]), c.inv0);       // motion since the cycle started
+      const sh = S.cycShift && S.cycShift.get(c.ref); if (sh) Dm = M4.mul(trM(sh), M4.mul(Dm, trM(scl(sh, -1)))); }   // the station moved (fix)
     else { const m = c.ref; S.mt.set(m, c.t); S.active.add(m);
       for (const k of D.markers) if (k.parent && k.parent.m === m || (m.seq && k.seq && k !== m && k.parent && k.parent.m === m)) { S.mt.set(k, c.t); S.active.add(k); }
       Dm = latchPay(m, m.track[lineFrame(m, c.t)], c); }
@@ -1207,8 +1472,13 @@ function stepSim(dt) {
     Wc[12] += c.d[0] * e; Wc[13] += c.d[1] * e; Wc[14] += c.d[2] * e;
     // across the line it stays where it came in, until the station tips it: then it slides over (gravity)
     // against the station's support, the way the station's own simulation had it, and stays against it
+    // the slide is driven by gravity on the tilted cradle: it starts once the slope beats friction (steel on
+    // steel, mu ~ 0.2: about 11 deg) and speeds up, a = g (sin t - mu cos t), until it lies against the support
     if (c.g && Dm) { const ang = Math.acos(Math.max(-1, Math.min(1, (Dm[0] + Dm[5] + Dm[10] - 1) / 2)));
-      c.hmax = Math.max(c.hmax || 0, Math.min(1, ang / 0.12)); const e2 = c.hmax * c.hmax * (3 - 2 * c.hmax);
+      const L = Math.hypot(...c.g), a = 9810 * (Math.sin(ang) - 0.2 * Math.cos(ang));
+      c.gv = c.gv || 0; c.gs = c.gs || 0;
+      if (c.gs < L && (a > 0 || c.gv > 0)) { c.gv = Math.max(0, c.gv + a * dt / 1000); c.gs = Math.min(L, c.gs + c.gv * dt / 1000); if (c.gs >= L) c.gv = 0; }
+      const e2 = L > 0 ? c.gs / L : 0;
       Wc[12] += c.g[0] * e2; Wc[13] += c.g[1] * e2; Wc[14] += c.g[2] * e2; }
     S.W = Dm ? M4.mul(Dm, Wc) : Wc;
     if (c.t >= c.dur) { c.done = true; S.cur = null;
@@ -1218,18 +1488,20 @@ function stepSim(dt) {
       const W = S.W, ctr = [W[4]*S.H/2 + W[12], W[5]*S.H/2 + W[13], W[6]*S.H/2 + W[14]];
       const q = S.proj(ctr);
       if (q.d > Math.max(900, 1.5 * S.half)) {                 // set down off the conveyor: it cannot go on
-        S.alarm = {msg: TT(`工件被「${String(c.name).slice(0, 16)}」放到輸送線外，無法繼續輸送`, `"${String(c.name).slice(0, 16)}" put the workpiece off the line; it cannot be conveyed further`), ids: []}; return simStatus(); }
+        S.alarm = {kind: "off", at: Math.max(S.half, Math.min(q.s, S.len - S.half)), msg: TT(`工件被「${String(c.name).slice(0, 16)}」放到輸送線外，無法繼續輸送`, `"${String(c.name).slice(0, 16)}" put the workpiece off the line; it cannot be conveyed further`), ids: []}; return simStatus(); }
       // it stays exactly where the station put it (S.off: how far across the rollers the station moved it)
       // and travels straight on from there
       S.s = Math.max(0, Math.min(q.s, S.len - S.half)); S.s0 = S.s;
       const d = sub(ctr, S.atl(S.s)); S.off = sub(d, scl(S.up, dot(d, S.up)));
       const tilt = Math.acos(Math.max(-1, Math.min(1, W[4]*S.up[0] + W[5]*S.up[1] + W[6]*S.up[2])));
-      S.hb = null; S.vz = 0;
+      S.hb = null; S.vz = 0; S.lastSt = c; S.guide = null;
+      if (S.guides && S.guides.has(Math.round(c.s)) && Math.hypot(...S.off) > 1) S.guide = {s0: S.s, off0: S.off.slice()};   // a centring guide (fix suggestion)
       if (tilt < 0.6) { S.rot = null; S.W0 = S.place(S.atl(S.s), S.s); }
       else { const M = W.slice(); M[12] -= S.off[0]; M[13] -= S.off[1]; M[14] -= S.off[2]; S.rot = S.settle(M, S.s); S.W0 = S.rot; }
       S.W = S.W0.slice(); S.W[12] += S.off[0]; S.W[13] += S.off[1]; S.W[14] += S.off[2]; }
   } else {
-    if (S.alarm) return simStatus();
+    if (S.alarm) { S.alarmT += dt; if (S.auto && S.alarmT > (rec ? 0 : 1500) && S.alarm.kind !== "end") { S.alarmT = 0; simSkip(); } return; }
+    S.alarmT = 0;
     const ds = S.v * dt / 1000; S.s += ds; S.noteT -= dt;
     const nx = S.st.find(x => !x.done);
     if (nx && S.s >= nx.s) { S.s = nx.s; S.cur = nx; nx.t = 0; nx.rel = null; nx.lastPay = null; }
@@ -1242,16 +1514,19 @@ function stepSim(dt) {
         if (nh <= hb) S.vz = 0;
         S.W = G.slice(); S.W[12] += S.up[0]*dz; S.W[13] += S.up[1]*dz; S.W[14] += S.up[2]*dz; S.hb = nh; }
       else { S.hb = hb; S.vz = 0; } }
-    // where the station set it down, across the rollers, it stays: rollers carry it straight on
+    // where the station set it down, across the rollers, it stays: rollers carry it straight on (unless a
+    // centring guide, a fix suggestion, pushes it back to the middle over the next 400 mm)
+    if (S.guide) { const u = Math.min(1, (S.s - S.guide.s0) / 400); S.off = scl(S.guide.off0, 1 - u); if (u >= 1) { S.guide = null; S.off = [0, 0, 0]; } }
     if (Math.hypot(...S.off) > 0.01) { S.W = S.W.slice(); S.W[12] += S.off[0]; S.W[13] += S.off[1]; S.W[14] += S.off[2]; }
     if (S.cur) {                                                 // where the station expects it: reached by sliding (c.d)
       const c = S.cur;
-      c.W = S.W; c.d = [0,0,0]; c.g = null; c.hmax = 0;
+      c.W = S.W; c.d = [0,0,0]; c.g = null; c.gs = 0; c.gv = 0;
       if (c.kind === "cyc" && !S.rot) {                          // how far across the line the station's drum was drawn
         const ids = c.ref.drum.map(id => D.byId.get(id)).filter(Boolean);
         if (ids.length) { const F0 = M4.fromPose(c.ref.frames[0][c.ref.groups.length]);
           const c0 = scl(ids.reduce((a, I) => add(a, I.c), [0,0,0]), 1 / ids.length);
-          const cw = [F0[0]*c0[0]+F0[4]*c0[1]+F0[8]*c0[2]+F0[12], F0[1]*c0[0]+F0[5]*c0[1]+F0[9]*c0[2]+F0[13], F0[2]*c0[0]+F0[6]*c0[1]+F0[10]*c0[2]+F0[14]];
+          let cw = [F0[0]*c0[0]+F0[4]*c0[1]+F0[8]*c0[2]+F0[12], F0[1]*c0[0]+F0[5]*c0[1]+F0[9]*c0[2]+F0[13], F0[2]*c0[0]+F0[6]*c0[1]+F0[10]*c0[2]+F0[14]];
+          const sh = S.cycShift && S.cycShift.get(c.ref); if (sh) cw = add(cw, sh);
           const cur = add([S.W[12], S.W[13], S.W[14]], scl(S.up, S.H / 2));
           const t0 = norm(sub(S.at(Math.min(S.len, S.s + 60)), S.at(Math.max(0, S.s - 60)))), d0 = sub(cw, cur);
           const g = sub(sub(d0, scl(t0, dot(d0, t0))), scl(S.up, dot(d0, S.up)));
@@ -1266,14 +1541,18 @@ function stepSim(dt) {
     if (!S.cur) {
       // the station just left still has the workpiece in its seat: its parts count once it has moved on
       // past them (1/3 of the workpiece), then they can block it like anything else
-      const ign = new Set();
+      const ign = new Set(S.skipIds);                            // parts the user chose to skip past
       for (const x of S.st) if (x.done && Math.abs(S.s - x.s) < S.half * 0.35) S.stIds.get(x).forEach(id => ign.add(id));
       const nx_ = S.st.find(x => !x.done);
       if (nx_ && nx_.s - S.s < S.half * 1.2) S.stIds.get(nx_).forEach(id => ign.add(id));   // entering the next station
       const b = S.blockers(S.W, ign);
+      if (S.belt) { const z = S.flowSt.find(x => S.s > x.lo - S.half - 60 && S.s < x.hi + S.half + 60);
+        if (z) { b.length = 0;
+          if (!z.seen) { z.seen = true; const is = (D.flow.issues || []).filter(i => i.s != null && i.kind !== "offset" && i.s >= z.lo0 - 60 && i.s <= z.hi0 + 60);
+            if (is.length) { S.alarm = {kind: "block", msg: TT("產線流程在這個工位發現：", "Line Flow found at this station: ") + is.map(i => KS.tr(i.text)).join(TT("；", "; ")), ids: []}; return simStatus(); } } } }
       for (const [id, h] of b.steps) if (!S.steps.has(id)) {
         S.steps.set(id, h); S.note = TT(`注意：經過「${(D.byId.get(id) || {}).name}」時底部有約 ${h} mm 高低差（${(S.s/1000).toFixed(2)} m），可能卡住`, `Note: passing "${(D.byId.get(id) || {}).name}" there is a step of about ${h} mm under the workpiece (${(S.s/1000).toFixed(2)} m); it may get stuck`); S.noteT = 4000; }
-      if (b.length) { S.s -= ds; S.alarm = {msg: TT(`工件被「${b.map(id => (D.byId.get(id) || {}).name).filter(Boolean).slice(0, 2).join("、")}」擋住（${(S.s/1000).toFixed(2)} m）`, `The workpiece is blocked by "${b.map(id => (D.byId.get(id) || {}).name).filter(Boolean).slice(0, 2).join(", ")}" (${(S.s/1000).toFixed(2)} m)`), ids: b};
+      if (b.length) { S.s -= ds; S.alarm = {kind: "block", msg: TT(`工件被「${b.map(id => (D.byId.get(id) || {}).name).filter(Boolean).slice(0, 2).join("、")}」擋住（${(S.s/1000).toFixed(2)} m）`, `The workpiece is blocked by "${b.map(id => (D.byId.get(id) || {}).name).filter(Boolean).slice(0, 2).join(", ")}" (${(S.s/1000).toFixed(2)} m)`), ids: b};
         if (!S.rot) { S.W = (S.onRollers(S.s, S.off) || S.place(S.atl(S.s), S.s)).slice(); S.W[12] += S.off[0]; S.W[13] += S.off[1]; S.W[14] += S.off[2]; }
         return simStatus(); }
       if (!S.rot) { const [g0, g1] = S.gapAt(S.s); const g = g1 - g0;
@@ -1287,14 +1566,14 @@ function stepSim(dt) {
         const n_ = [M[4], M[5], M[6]], f2 = add(scl(f, c_), scl(n_, -s2)), n2 = add(scl(n_, c_), scl(f, s2));
         M[0]=f2[0]; M[1]=f2[1]; M[2]=f2[2]; M[4]=n2[0]; M[5]=n2[1]; M[6]=n2[2];
         M[12] -= S.up[0]*60; M[13] -= S.up[1]*60; M[14] -= S.up[2]*60; S.W = M;
-        S.alarm = {msg: TT(`滾筒間隙太大：工件在 ${(S.s/1000).toFixed(2)} m 處重心落在空隙上，會傾倒／卡住`, `Roller gap too large: at ${(S.s/1000).toFixed(2)} m the workpiece's centre of gravity is over a gap; it will tip or get stuck`), ids: []}; return simStatus(); }
+        S.alarm = {kind: "gap", msg: TT(`滾筒間隙太大：工件在 ${(S.s/1000).toFixed(2)} m 處重心落在空隙上，會傾倒／卡住`, `Roller gap too large: at ${(S.s/1000).toFixed(2)} m the workpiece's centre of gravity is over a gap; it will tip or get stuck`), ids: []}; return simStatus(); }
     }
     // only the rollers under the workpiece turn
     for (let i = 0; i < S.nodes.length; i++) { const sn = S.cum[i];
       if (Math.abs(sn - S.s) <= S.half + S.pitch * 0.6) for (const m of S.nodes[i].ms) { S.mt.set(m, (S.mt.get(m) || 0) + dt * S.v / 300); S.active.add(m); } }
     // the end of the rollers with nothing that stops or takes the workpiece: it would run off
     if (S.s >= S.len - S.half) { S.s = S.len - S.half;
-      S.alarm = {msg: TT("工件到達輸送線末端：那裡沒有擋停或接收的機構，會從末端掉落", "The workpiece reached the end of the line: there is no stop or receiving station there, so it falls off"), ids: []}; }
+      S.alarm = {kind: "end", msg: TT("工件到達輸送線末端：那裡沒有擋停或接收的機構，會從末端掉落", "The workpiece reached the end of the line: there is no stop or receiving station there, so it falls off"), ids: []}; }
   }
   simStatus();
 }
@@ -1459,8 +1738,11 @@ function poseItems(m, f) {
 function tick(now) {
   const dtm = lastNow ? Math.min(now - lastNow, 200) : 0; lastNow = now;
   if (linePlay) lineT += dtm * lineSpeed;
+  if (rec) { rec.t += dtm * lineSpeed; if (rec.t - rec.last >= 100 || !rec.frames.length) { rec.last = rec.t; rec.due = true; }
+    const endNow = (sim && sim.alarm && sim.alarm.kind === "end") || (flowPlay && D.flow && rec.t / 1000 >= D.flow.t_end) || (linePlay && rec.t >= 12000) || rec.t > 300000;
+    if (endNow && rec.frames.length > 2) recFinish(); else if (!sim && !flowPlay && !linePlay && rec.frames.length > 2) recFinish(); }
   if (flowPlay && !cur) { if (flowRun) flowT += dtm * lineSpeed; frameMain(); flowClock(); }
-  if (sim && !cur) stepSim(dtm * lineSpeed);
+  if (sim && !cur && !sim.hold) stepSim(dtm * lineSpeed);
   if ((linePlay || sim) && !cur) frameMain();
   if (live && !cur && !linePlay && !sim) { liveTick(dtm); frameMain(); }
   if (cur && document.getElementById("modal").classList.contains("on")) {
@@ -1650,6 +1932,106 @@ document.getElementById("pickgo").onclick = async () => {
     if (!I) return;
     picked.has(I.id) ? picked.delete(I.id) : picked.add(I.id); drawPickList(); frameMain(); });
 })();
+// ---------------------------------------------------------------- presentation page (showcase.py)
+// What is playing (whole-line simulation, line flow, all drives) is recorded every 0.1 s of its own time:
+// the parts whose pose changed, and the generated workpiece.  The server builds a single HTML file from the
+// STEP file's own tessellation with materials and plays this recording in it.
+let rec = null;
+function recCapture(items) {
+  const f = {t: +(rec.t / 1000).toFixed(4), m: [], x: []}, seen = new Set();
+  for (const it of items) {
+    if (it.dyn) continue;
+    if (it.a < 1 && it.id == null && !it.fixId) continue;           // a suggestion not applied
+    if (it.fixId != null) { f.x.push([it.rep, "#" + it.fixId, ...Array.from(it.m, v => +v.toFixed(4))]); continue; }
+    if (it.id != null) { const I = D.byId.get(it.id); if (!I) continue; seen.add(it.id);
+      const prev = rec.lastM.get(it.id), cur = it.m;
+      if (cur === I.M && !prev) continue;                         // at rest and never moved
+      if (prev && prev.every((v, k) => Math.abs(v - cur[k]) < 1e-4)) continue;
+      const a = Array.from(cur, v => +v.toFixed(4)); rec.lastM.set(it.id, a); f.m.push([it.id, ...a]); }
+    else if (it.rep != null) {
+      if (it.rep >= D.nrep0 && !rec.gen[it.rep]) { const R = D.reps[it.rep];
+        rec.gen[it.rep] = {V: Array.from(R.V, v => +v.toFixed(2)), F: Array.from(R.F), mats: R.mats || null}; }
+      f.x.push([it.rep, ...Array.from(it.m, v => +v.toFixed(4))]); } }
+  if (!rec.frames.length) rec.hidden = D.instances.filter(I => !seen.has(I.id)).map(I => I.id);
+  rec.frames.push(f);
+  document.getElementById("showrec").textContent = TT(`■ 停止錄製（${(rec.t / 1000).toFixed(0)} 秒）`, `■ Stop recording (${(rec.t / 1000).toFixed(0)} s)`);
+}
+async function sendShowcase(body) {
+  const b = document.getElementById("showrec");
+  const m = location.pathname.match(/^\/job\/([^/]+)\//);
+  if (!m) { alert(TT("展示頁要在 KineSim 程式裡開啟這個結果才能製作。", "Open this result in the KineSim app to make a presentation page.")); return; }
+  b.disabled = true; b.textContent = TT("製作展示頁中…", "Making the page…");
+  try {
+    const r = await fetch(`/job/${m[1]}/showcase`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)}).then(r => r.json());
+    if (!r.ok) throw new Error(r.error || "?");
+    alert(TT(`展示頁已完成，存在：
+${r.path}
+
+已用預設瀏覽器開啟；這個 HTML 檔可直接寄給客戶，雙擊就能開（不需網路）。`,
+      `The presentation page is ready:
+${r.path}
+
+It has been opened in your default browser. Send the HTML file as it is; it opens with a double click, no internet needed.`));
+  } catch (e) { alert(TT("展示頁製作失敗：", "Could not make the page: ") + e.message); }
+  b.disabled = false; b.textContent = TT("🎬 製作展示頁", "🎬 Presentation Page");
+}
+function recFinish() {
+  const r = rec; rec = null; if (!r) return;
+  const what = sim ? TT("工件沿產線輸送與各工站動作", "workpiece conveyed through the stations") : flowPlay ? TT("工件沿產線各工位的行程", "workpieces through the line's stations") : TT("各驅動機構動作", "the driven mechanisms moving");
+  sendShowcase({frames: r.frames, hidden: r.hidden, gen: r.gen, up: main.basis ? main.basis.U : (D.up || [0, 1, 0]), note: what});
+}
+// ---------------------------------------------------------------- re-analysing with the current program
+async function reanalyse(ask) {
+  if (ask && !confirm(TT("用目前這一版的程式重新分析這個檔案？（需要幾分鐘；你之前做的修正會保留）", "Analyse this file again with the current version of the program? (It takes a few minutes; your earlier corrections are kept.)"))) return;
+  try { const r = await fetch("../reanalyze", {method: "POST", body: "{}"}).then(r => r.json());
+    if (r.ok) location.href = "../"; else alert(KS.tr(r.error) || TT("無法重新分析", "Cannot reanalyse")); }
+  catch (e) { alert(TT("這個功能需要在 KineSim 程式裡開啟（分享的預覽頁不能重新分析）", "This only works inside the KineSim app (a shared preview cannot reanalyse)")); }
+}
+document.getElementById("reana").onclick = () => reanalyse(true);
+(async () => { try {                                              // results made by an older version: say so
+  const o = await fetch("../outdated").then(r => r.ok ? r.json() : {}); if (!o.outdated) return;
+  const d = document.createElement("div"); d.className = "card";
+  d.style.cssText = "position:fixed;left:50%;transform:translateX(-50%);top:96px;z-index:35;padding:8px 12px;width:min(94vw,620px);background:#fef3c7;color:#92400e;font-size:13px;display:flex;gap:10px;align-items:center";
+  d.innerHTML = `<span>${TT("程式已更新，這份結果是用舊版分析的，可能和新版不同。", "The program has been updated; this result was made by an older version and may differ.")}</span>` +
+    `<button style="background:#d97706;color:#fff;border:0;border-radius:6px;padding:4px 10px;font-weight:600;white-space:nowrap">${TT("用新版重新分析", "Re-analyse with the new version")}</button><button style="background:transparent;border:0;color:#92400e">✕</button>`;
+  const [b1, b2] = d.querySelectorAll("button"); b1.onclick = () => reanalyse(false); b2.onclick = () => d.remove();
+  document.body.appendChild(d); } catch (e) {} })();
+// the page shows the workpiece this line really carries: the button first asks for it (the simulation dialog
+// in "presentation" mode), then runs the whole line with it while recording
+let showcaseNext = false;
+function startRec() {
+  if (sim) { sim.auto = simAuto = true; simRestart(sim); }                // the whole line, past any problem
+  if (flowPlay) flowT = 0;
+  if (linePlay) lineT = 0;
+  rec = {t: 0, last: 0, frames: [], lastM: new Map(), gen: {}, hidden: [], due: true};
+}
+function simDialogMode(show) {
+  showcaseNext = show;
+  document.getElementById("simdlgT").textContent = show ? TT("製作展示頁：這條線輸送什麼工件？", "Presentation page: what does this line carry?")
+    : TT("模擬工件輸送：設定虛擬工件", "Simulate Flow: the virtual workpiece");
+  document.getElementById("simdlgI").textContent = show
+    ? TT("選這條產線實際輸送的工件與尺寸。按「開始錄製」後工件從頭跑完整條線（途中問題自動跳過），結束時自動產生展示頁。",
+         "Choose the workpiece this line really carries and its size. After \"Start Recording\" it runs the whole line (problems on the way are skipped), and the page is made at the end.")
+    : TT("虛擬工件從輸送線起點出發，沿滾筒前進；經過的滾筒與工站會依序動作，用來檢查是否卡料或掉落。",
+         "The virtual workpiece starts at the infeed and travels on the rollers; rollers and stations it passes move in turn, to check for jams and drops.");
+  document.getElementById("simgo").textContent = show ? TT("開始錄製", "Start Recording") : TT("開始", "Start");
+  document.getElementById("simnowp").style.display = show ? "" : "none";
+}
+document.getElementById("showrec").onclick = () => {
+  if (rec) return recFinish();
+  if ((sim && !sim.hold) || flowPlay || linePlay) return startRec();      // record what is playing, as it is
+  if (!conveyorPath() && D.flow) { document.getElementById("flowplay").click(); return startRec(); }   // belt / chain line: its whole flow
+  if (!conveyorPath()) return sendShowcase({});                           // no conveyor: the mechanisms only
+  document.getElementById("simplay").click(); simDialogMode(true);
+};
+{ const g = id => document.getElementById(id), o = g("wpType").options;
+  g("showrec").textContent = TT("🎬 製作展示頁", "🎬 Presentation Page");
+  g("reana").textContent = TT("↻ 重新分析", "↻ Re-analyse");
+  g("simnowp").textContent = TT("不放工件，只展示機構動作", "No workpiece, mechanisms only");
+  const L_ = {drum: ["桶（單個鐵桶）", "Drum (one steel drum)"], pallet4: ["棧板＋4 個 200L 鐵桶", "Pallet + four 200 L drums"],
+              pallet: ["棧板（空）", "Pallet (empty)"], box: ["箱", "Box"], bottle: ["瓶", "Bottle"]};
+  for (const op of o) if (L_[op.value]) op.textContent = TT(...L_[op.value]); }
+document.getElementById("simnowp").onclick = () => { document.getElementById("simdlg").style.display = "none"; simDialogMode(false); if (sim && sim.hold) stopSim(); sendShowcase({}); };
 // ---------------------------------------------------------------- workpieces along the line (lineflow.py)
 // The drawn bottles are replaced by the simulated ones: fed at the drawn spacing, stopped and held back by the
 // gate cylinders, worked on station by station.  Cylinders take the positions of the run; the list shows what
@@ -1665,12 +2047,17 @@ function flowAt(s) {
   return R[0];
 }
 function flowIdx() {
-  const F = D.flow.frames, dt = F.length > 1 ? F[1].t - F[0].t : 1, t = (flowT / 1000) % (D.flow.t_end || 1);
-  return Math.max(0, Math.min(F.length - 1, Math.round(t / dt)));
+  const F = D.flow.frames, t = (flowT / 1000) % (D.flow.t_end || 1); let a = 0, b = F.length - 1;      // the stored frame before t
+  while (b - a > 1) { const m = (a + b) >> 1; if (F[m].t <= t) a = m; else b = m; }
+  return b > 0 && F[b].t <= t ? b : a;
 }
 function flowItems() {
   const F = D.flow, k = flowIdx(), fr = F.frames[k];
-  let j = k; while (j > 0 && F.frames[j].p === 0) j--; const P = F.frames[j].p;
+  let j = k; while (j > 0 && F.frames[j].p === 0) j--; const P0 = F.frames[j].p;
+  // frames are stored every 0.2 s: the positions in between, or everything would move in jerks
+  const nx = F.frames[k + 1], u = nx ? Math.max(0, Math.min(1, ((flowT / 1000) % (F.t_end || 1) - fr.t) / Math.max(1e-6, nx.t - fr.t))) : 0;
+  const P = nx && nx.p !== 0 ? P0.map((p, i) => p && nx.p[i] ? p.map((v, n) => v + (nx.p[i][n] - v) * u) : p) : P0;
+  const nb = new Map(nx ? nx.b.map(b => [b[0], b[1]]) : []);
   const hide = F._hide || (F._hide = new Set(F.hide));
   const gmap = F._g || (F._g = new Map(F.groups.flatMap((ids, gi) => ids.map(id => [id, gi]))));
   const out = [], mv = (M, d) => { const X = new Float32Array(M); X[12] += d[0]; X[13] += d[1]; X[14] += d[2]; return X; };
@@ -1679,7 +2066,7 @@ function flowItems() {
     else out.push({id: I.id, rep: I.rep, m: I.M, col: GRAY, a: 1}); }
   const T = D.byId.get(F.tmpl), C = F.cap != null ? D.byId.get(F.cap) : null;
   const b0 = flowAt(F.tmpl_s), c0 = F.cap_s != null ? flowAt(F.cap_s) : null;
-  for (const [id, s, cap] of fr.b) { const p = flowAt(s);
+  for (const [id, s0, cap] of fr.b) { const s1 = nb.get(id), p = flowAt(s1 == null ? s0 : s0 + (s1 - s0) * u);
     out.push({rep: T.rep, m: mv(T.M, [p[0] - b0[0], p[1] - b0[1], p[2] - b0[2]]), col: PAYCOL, a: 1});
     if (cap && C) out.push({rep: C.rep, m: mv(C.M, [p[0] - c0[0], p[1] - c0[1], p[2] - c0[2]]), col: CAPCOL, a: 1}); }
   return out;
@@ -1690,7 +2077,10 @@ function flowClock() {
   e.textContent = TT(`第 ${t.toFixed(1)} 秒，線上 ${fr.b.length} 瓶`, `t = ${t.toFixed(1)} s, ${fr.b.length} on the line`);
 }
 function buildFlow() {
-  const F = D.flow, sec = document.getElementById("flowsec");
+  // a roller line (no chains or belts) is checked by the workpiece simulation; the line flow is made for
+  // workpieces moving in a stream on chains or belts (bottles) and is not shown there
+  let roll = false; try { roll = !(D.chains || []).length && !(D.belts || []).length && !!conveyorPath(); } catch (e) {}
+  const F = roll ? null : D.flow, sec = document.getElementById("flowsec");
   sec.style.display = F ? "" : "none"; document.getElementById("flowplay").style.display = F ? "" : "none";
   if (!F) return;
   const A = F.assumptions || {};
@@ -1708,7 +2098,14 @@ function buildFlow() {
     `<div class="s" style="margin-top:6px"><b>${TT("檢查結果", "Findings")}</b>${F.issues.length || F.obstacles.length ? "" : TT("：沿路與各工位動作都沒有碰撞。", ": nothing hit along the way or at the stations.")}</div>` + obs + iss +
     `<div class="s" style="color:var(--mute);margin-top:6px">${TT(`假設：輸送 ${A.speed} mm/s、氣缸每行程 ${A.stroke_s} s、旋轉 ${A.turn_s} s、作業停留 ${A.dwell_s} s。` + (F.cycle_s ? `約每 ${F.cycle_s} 秒出一瓶。` : ""),
       `Assumed: conveyor ${A.speed} mm/s, ${A.stroke_s} s per cylinder stroke, ${A.turn_s} s per turn, ${A.dwell_s} s dwell.` + (F.cycle_s ? ` About one every ${F.cycle_s} s.` : ""))}</div>` +
-    `<div class="s" id="flowclock" style="margin-top:4px;font-weight:600"></div>`;
+    `<div class="s" id="flowclock" style="margin-top:4px;font-weight:600"></div>` +
+    `<div class="s" style="margin-top:6px">${TT("工件從哪一端進入：", "Workpieces come in from: ")}<button id="flowdir" class="tb3" style="padding:2px 8px">${TT("改從另一端進入 ⇄", "The other end ⇄")}</button></div>`;
+  document.getElementById("flowdir").onclick = async e => {
+    const m = location.pathname.match(/^\/job\/([^/]+)\//); if (!m) return;
+    const b = e.target; b.disabled = true; b.textContent = TT("重新計算中…", "Recomputing…");
+    let rev = false; try { rev = !(await fetch(`/job/${m[1]}/flow_dir.json?` + Date.now()).then(r => r.ok ? r.json() : {})).reverse; } catch (e_) { rev = true; }
+    const r = await fetch(`/job/${m[1]}/flowdir`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({reverse: rev})}).then(r => r.json()).catch(() => ({}));
+    if (r.ok) location.reload(); else { b.disabled = false; b.textContent = TT("失敗：", "Failed: ") + (r.error || "?"); } };
   document.querySelectorAll("#flowbody .flowiss").forEach(e => e.onclick = () => { const x = F.issues[+e.dataset.i]; if (x.t == null) return;
     if (!flowPlay) document.getElementById("flowplay").click(); flowT = Math.max(0, x.t - 1.5) * 1000; flowRun = true; frameMain(); flowClock(); });
 }
@@ -1730,12 +2127,68 @@ document.getElementById("lineplay").onclick = () => {
   document.getElementById("markers").style.opacity = linePlay ? 0.35 : 1;
   frameMain();
 };
-const wpSync = () => { const d = document.getElementById("wpType").value === "drum";
-  document.getElementById("wpAl").textContent = d ? TT("直徑 (mm)", "Diameter (mm)") : TT("長 (mm)", "Length (mm)"); document.getElementById("wpBl").style.visibility = d ? "hidden" : "visible";
-  document.getElementById("wpB").style.visibility = d ? "hidden" : "visible";
-  if (d && +document.getElementById("wpH").value < 300) { document.getElementById("wpA").value = 580; document.getElementById("wpH").value = 900; }
-  if (!d && +document.getElementById("wpH").value > 600 && document.getElementById("wpType").value === "pallet") { document.getElementById("wpA").value = 1200; document.getElementById("wpH").value = 150; } };
-document.getElementById("wpType").onchange = wpSync;
+// typical sizes per workpiece: 200 L steel drum 585 x 880; a pallet of four of them 1200 x 1200, 150 + 880 high
+const WP_DEF = {drum: [585, 0, 880], pallet4: [1200, 1200, 1030], pallet: [1200, 1000, 150], box: [600, 400, 400], bottle: [70, 0, 230]};
+const wpSync = () => { const t = document.getElementById("wpType").value, d = t === "drum" || t === "bottle", g = id => document.getElementById(id);
+  g("wpAl").textContent = d ? TT("直徑 (mm)", "Diameter (mm)") : TT("長 (mm)", "Length (mm)"); g("wpBl").style.visibility = d ? "hidden" : "visible";
+  g("wpB").style.visibility = d ? "hidden" : "visible";
+  const [a, b, h] = WP_DEF[t]; g("wpA").value = a; if (b) g("wpB").value = b; g("wpH").value = h;
+  try { localStorage.setItem("ks_wptype", t); } catch (e) {} };
+// ---------------------------------------------------------------- the workpiece the model's line really carries
+// Taken from the workpieces drawn in the model (the line flow's bottle, a station's drum, parts found to be
+// workpieces): its own size (box of its mesh, whatever way it is turned) and shape decide the type --
+// flat and wide: a pallet (with drums standing on it: pallet + drums); two equal sides: round (small: a
+// bottle, large: a drum); else a box.
+let wpAutoDone = false, wpAuto = null;
+function guessWorkpiece() {
+  const up = UP(), ext = I => { const V = D.reps[I.rep].V, lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+    for (let i = 0; i < V.length; i += 3) for (let k = 0; k < 3; k++) { if (V[i+k] < lo[k]) lo[k] = V[i+k]; if (V[i+k] > hi[k]) hi[k] = V[i+k]; }
+    return hi.map((h, k) => h - lo[k]); };
+  const PAL = /pallet|栈板|棧板|托盘|托盤|卡板|站板|skid/i, BOT = /瓶|bottle|sise|şişe|flasche|pet\b/i;
+  const kind = I => { const e = ext(I), s = e.slice().sort((a, b) => a - b);
+    if (PAL.test(I.name) || (s[2] > 500 && s[0] < 0.3 * s[1])) return {type: "pallet", A: s[2], B: s[1], H: s[0]};
+    for (const [i, j, k] of [[0, 1, 2], [0, 2, 1], [1, 2, 0]]) if (Math.abs(e[i] - e[j]) < 0.08 * Math.max(e[i], e[j])) {
+      const d = (e[i] + e[j]) / 2; if (e[k] < 0.25 * d) continue;      // a flat disc (a lid, a cap): not the workpiece itself
+      return {type: BOT.test(I.name) || d < 200 ? "bottle" : "drum", A: d, H: e[k]}; }
+    return {type: "box", A: s[2], B: s[1], H: s[0]}; };
+  const F = D.flow || {}, names = new Set(((D.fix || {}).workpieces) || []), ids = [];
+  const NAMED = /瓶|bottle|sise|şişe|flasche|桶|drum|barrel|pail|pallet|栈板|棧板|托盘|托盤|卡板|站板|箱|carton|crate|tote|workpiece|工件/i, RIDER = /cap|lid|蓋|盖|tıpa|tipa|label|標籤|标签/i;
+  if (F.tmpl != null && D.byId.get(F.tmpl)) ids.push(F.tmpl);
+  for (const c of (D.cycles || [])) for (const id of (c.drum || [])) ids.push(id);
+  if (!ids.length) for (const I of D.instances) if (NAMED.test(I.name) && !RIDER.test(I.name) && !/holder|stand|座|架|frame|guide|導|导/i.test(I.name)) ids.push(I.id);
+  if (!ids.length) for (const I of D.instances) if (names.has(I.name)) ids.push(I.id);
+  let Is = [...new Set(ids)].map(id => D.byId.get(id)).filter(Boolean); if (!Is.length) return null;
+  if (Is.some(I => !RIDER.test(I.name))) Is = Is.filter(I => !RIDER.test(I.name));
+  const vol = I => ext(I).reduce((a, b) => a * b, 1);
+  const pal = Is.filter(I => kind(I).type === "pallet").sort((a, b) => vol(b) - vol(a))[0];
+  let I0 = F.tmpl != null && D.byId.get(F.tmpl) ? D.byId.get(F.tmpl) : (pal || Is.slice().sort((a, b) => vol(b) - vol(a))[0]), g = kind(I0);
+  if (g.type === "pallet") {                                         // drums standing on it
+    const on = D.instances.filter(J => J !== I0 && J.r > 150 && kind(J).type === "drum" && Math.hypot(...sub(sub(J.c, I0.c), scl(up, dot(sub(J.c, I0.c), up)))) < I0.r && dot(sub(J.c, I0.c), up) > 0);
+    if (on.length >= 2) g = {type: "pallet4", A: g.A, B: g.B, H: g.H + kind(on[0]).H}; }
+  const r5 = x => Math.round(x / 5) * 5 || Math.round(x);
+  return {type: g.type, A: r5(g.A), B: g.B ? r5(g.B) : 0, H: r5(g.H), name: I0.name};
+}
+{ let t = null; try { t = localStorage.getItem("ks_wptype"); } catch (e) {}
+  if (t && WP_DEF[t]) document.getElementById("wpType").value = t; }
+setTimeout(wpSync, 0);
+// while the dialog is open the workpiece already stands at the end it will come in from (camera on it), so the
+// direction can be checked and switched before it starts
+let simPrevT = 0;
+function simPreview() {
+  if (document.getElementById("simdlg").style.display === "none" || (sim && !sim.hold)) return;
+  const g = id => +document.getElementById(id).value, t = document.getElementById("wpType").value;
+  const A = g("wpA"), B = g("wpB"), H = g("wpH"), v = g("wpV");
+  if (!(A > 0 && H > 0 && v > 0 && (B > 0 || t === "drum" || t === "bottle"))) return;
+  const err = startSim(t, A, B, H, v, document.getElementById("wpRev").checked);
+  if (err) { sim = null; frameMain(); return; }
+  sim.hold = true; const W = sim.W;
+  main.cam.target = add([W[12], W[13], W[14]], scl(sim.up, H / 2)); main.cam.dist = H > 500 ? Math.max(3500, H * 5) : Math.max(300, H * 6, A * 10);
+  document.getElementById("simentry").textContent = TT("畫面中央的藍色工件就是入口位置；方向不對就勾／取消「從另一端進入」。", "The blue workpiece in the middle of the view is where it comes in; if that is the wrong end, tick / untick \"enter from the other end\".");
+  frameMain();
+}
+const simPreviewSoon = () => { clearTimeout(simPrevT); simPrevT = setTimeout(simPreview, 250); };
+document.getElementById("wpType").onchange = () => { wpSync(); simPreviewSoon(); };
+for (const id of ["wpA", "wpB", "wpH", "wpRev"]) document.getElementById(id).addEventListener(id === "wpRev" ? "change" : "input", simPreviewSoon);
 document.getElementById("simplay").onclick = () => {
   if (pickMode) setPickMode(false);
   if (sim) return stopSim();
@@ -1745,17 +2198,26 @@ document.getElementById("simplay").onclick = () => {
   if (!hint) { hint = document.createElement("div"); hint.id = "simhint"; hint.style.cssText = "color:#556;font-size:12.5px;margin-top:6px";
     document.getElementById("simmsg").before(hint); }
   const cp = conveyorPath();             // the workpiece is put in the middle of the rollers and may not be wider than them
+  if (!cp && !flowPath() && !beltPath()) document.getElementById("simmsg").textContent = TT("這個模型裡找不到輸送線（滾筒、輸送帶或鏈條），無法模擬工件輸送；可以用「▶ 測試所有驅動機構」看機構動作。", "No conveyor (rollers, belt or chain) was found in this model, so a workpiece cannot be simulated; use \"Cycle All Drives\" to see the mechanisms move.");
+  if (!wpAutoDone) { wpAutoDone = true; const g_ = guessWorkpiece();      // what the model itself carries on its line
+    if (g_) { const e = id => document.getElementById(id); e("wpType").value = g_.type; wpSync(false);
+      e("wpA").value = g_.A; if (g_.B) e("wpB").value = g_.B; e("wpH").value = g_.H; wpAuto = g_; } }
+  let ah = document.getElementById("wpautohint");
+  if (!ah) { ah = document.createElement("div"); ah.id = "wpautohint"; ah.style.cssText = "color:#047857;font-size:12.5px;margin-bottom:8px"; document.getElementById("simdlgI").after(ah); }
+  ah.textContent = wpAuto ? TT(`已依模型線上畫的「${wpAuto.name}」自動選擇工件與尺寸（可以再改）。`, `Workpiece and size chosen from "${wpAuto.name}" drawn on the line in the model (you can change them).`) : "";
+  setTimeout(simPreview, 0);
   hint.textContent = cp && cp.span ? TT(`輸送滾筒長約 ${Math.round(cp.span)} mm：工件放在滾筒正中央，寬度（桶為直徑）不能超過這個長度`, `The conveyor rollers are about ${Math.round(cp.span)} mm long: the workpiece sits in the middle, and its width (a drum's diameter) cannot be more than that`) : ""; };
-document.getElementById("simcancel").onclick = () => { document.getElementById("simdlg").style.display = "none"; };
+document.getElementById("simcancel").onclick = () => { document.getElementById("simdlg").style.display = "none"; simDialogMode(false); if (sim && sim.hold) stopSim(); };
 document.getElementById("simgo").onclick = () => {
   const g = id => +document.getElementById(id).value;
   const A = g("wpA"), B = g("wpB"), H = g("wpH"), v = g("wpV");
-  if (!(A > 0 && H > 0 && v > 0 && (B > 0 || document.getElementById("wpType").value === "drum"))) { document.getElementById("simmsg").textContent = TT("請輸入大於 0 的尺寸與速度", "Enter sizes and a speed greater than 0"); return; }
+  if (!(A > 0 && H > 0 && v > 0 && (B > 0 || /^(drum|bottle)$/.test(document.getElementById("wpType").value)))) { document.getElementById("simmsg").textContent = TT("請輸入大於 0 的尺寸與速度", "Enter sizes and a speed greater than 0"); return; }
   const err = startSim(document.getElementById("wpType").value, A, B, H, v, document.getElementById("wpRev").checked);
   if (err) { document.getElementById("simmsg").textContent = err; return; }
   document.getElementById("simdlg").style.display = "none"; document.getElementById("simstat").style.display = "block";
   const b = document.getElementById("simplay"); b.textContent = TT("■ 停止模擬", "■ Stop Simulation"); b.style.background = "#dc2626";
-  document.getElementById("linespdwrap").style.display = "flex"; document.getElementById("markers").style.opacity = 0.35; };
+  document.getElementById("linespdwrap").style.display = "flex"; document.getElementById("markers").style.opacity = 0.35;
+  if (showcaseNext) { simDialogMode(false); startRec(); } };
 document.getElementById("delmk").onclick = () => { if (!cur) return; hidden.add(cur.id); saveHidden();
   document.getElementById("modal").classList.remove("on"); cur = null; applyHidden(); };
 document.getElementById("close").onclick = () => { document.getElementById("modal").classList.remove("on"); cur = null; };
@@ -1802,7 +2264,7 @@ document.getElementById("scrub").oninput = e => { playing = false; document.getE
     window.addEventListener("resize", () => requestAnimationFrame(frameMain));
     buildChips(); buildList(); buildFlow(); detEmpty(); detShow(null); frameMain(); showBanner();
     // flow simulation only where there is a conveyor to carry a workpiece
-    let cp = null; try { cp = conveyorPath(); } catch (e) { }
+    let cp = null; try { cp = conveyorPath() || flowPath() || beltPath(); } catch (e) { }
     document.getElementById("simplay").style.display = cp ? "" : "none";
     await loadHidden(); if (hidden.size) applyHidden();
     buildFix();
