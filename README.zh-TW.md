@@ -26,6 +26,7 @@
 - 記憶體 8 GB 以上（大型組立建議 16 GB）。
 - 選用：NVIDIA 顯示卡（驅動 525 以上）可啟用 GPU 碰撞計算；沒有也能跑，結果相同。
 - 若視窗一片空白：安裝 Microsoft Edge WebView2 Runtime（微軟官網免費下載）。
+- CPU 要有 FMA 指令（約 2013 年以後的 Intel／AMD）才能用較快的 Rust 核心；沒有時改跑原本的 Python 程式，結果相同，只是較慢。
 
 ### 方法一：打包成可攜版 KineSim.exe（建議）
 不需要事先安裝 Python，需要網路。
@@ -39,7 +40,8 @@ cd kinesim
 `build_windows.bat` 會：
 1. 從 NuGet 下載官方可攜版 Python 3.12（免安裝，放在 `dist\KineSim\python`）
 2. 安裝 numpy、scipy、matplotlib、pywebview；偵測到 NVIDIA 顯示卡時再裝 CuPy
-3. 複製程式到 `dist\KineSim\app`，產生啟動器 `dist\KineSim\KineSim.exe`
+3. 複製程式和 Rust 核心 `ks_core.pyd` 到 `dist\KineSim\app`。有安裝 Rust 時會先重新編譯核心（見 [rust/README.md](rust/README.md)），沒有就用儲存庫裡已編譯好的檔案
+4. 產生啟動器 `dist\KineSim\KineSim.exe`
 
 完成後雙擊 `dist\KineSim\KineSim.exe`。整個 `dist\KineSim` 資料夾可以複製到別台 Windows 電腦直接使用。
 程式沒反應時，執行同資料夾的 `KineSim_debug.bat` 看錯誤訊息。
@@ -120,6 +122,8 @@ python app.py                                                      # 瀏覽器�
 | `KINESIM_WORKERS=6` | 指定平行運算的程序數（預設依 CPU 核心與可用記憶體自動決定） |
 | `KINESIM_GPU=0` | 強制只用 CPU |
 | `KINESIM_JOBS=路徑` | 分析紀錄存放的資料夾 |
+| `KINESIM_NATIVE=0` | 不用 Rust 核心（結果相同，較慢） |
+| `KINESIM_THREADS=n` | 每個程序裡 Rust 核心用幾條執行緒 |
 
 ---
 
@@ -150,6 +154,7 @@ python app.py                                                      # 瀏覽器�
 | `assess.py` | 整體評估：選驅動、掃描、結果整理 |
 | `simulate.py` | 運動掃描與干涉判斷核心 |
 | `parallel.py`, `gpu.py` | 多核心、GPU（CuPy）加速 |
+| `native.py`、`rust/ks_core/` | Rust 核心：碰撞、平面切割、點到三角形距離、產線流程、接觸力等內層迴圈，結果與 NumPy 版逐位元相同 |
 | `fingerprint.py` | 零件指紋：改版時沿用沒變的結果 |
 | `cycle.py`, `dynamics.py` | 工作循環、工件剛體動力學（重力、摩擦） |
 | `viewer_export.py`, `viewer/index.html` | 3D 預覽資料與網頁檢視器 |
@@ -167,6 +172,8 @@ python bench/run_bench.py four_bar,slider_crank,hinge_stop,slider_stop,cylinder_
 每個案例：程式產生機構 → 寫成真正的 STEP → 完整流程 → 與理論解比對
 （四連桿 Freudenstein、曲柄滑塊閉合解、擋塊接觸角、氣缸餘弦定律、螺桿滑台 導程 × 圈數、偏心輪凸輪升程閉合解、任意外形（B-spline）凸輪依精確曲線算出的升程、氣缸的行程範圍與行程來源、是否被當成驅動源）。
 隨機變化尺寸、整體旋轉、零件原點、間隙、銷軸畫法、零件名稱有無意義。
+
+Rust 核心另有和 Python 版逐一比對的測試，見 [rust/README.md](rust/README.md)。
 
 目前結果：**360 / 360 通過**，運動誤差 < 1e-8（任意外形凸輪 < 1e-4 mm），干涉極限誤差 ≤ 0.072 mm／°。詳見 [bench/README.zh-TW.md](bench/README.zh-TW.md)。
 

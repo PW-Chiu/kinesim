@@ -28,6 +28,7 @@ Your models and data never leave your computer.
 - 8 GB of RAM or more; 16 GB is recommended for large assemblies.
 - Optional: an NVIDIA GPU (driver 525 or newer) for GPU collision checks. Without one, everything runs on the CPU with identical results.
 - If the window stays blank, install the Microsoft Edge WebView2 Runtime (free from Microsoft).
+- A CPU with FMA instructions (Intel / AMD from about 2013 on) for the fast Rust core. Without one, the same Python code runs, slower, with identical results.
 
 ### Option 1: portable KineSim.exe (recommended)
 You do not need Python installed beforehand, but you need an internet connection.
@@ -41,7 +42,8 @@ cd kinesim
 `build_windows.bat`:
 1. Downloads the official portable Python 3.12 from NuGet into `dist\KineSim\python` (nothing is installed system-wide).
 2. Installs numpy, scipy, matplotlib and pywebview. If it finds an NVIDIA GPU, it also installs CuPy.
-3. Copies the program to `dist\KineSim\app` and builds the launcher `dist\KineSim\KineSim.exe`.
+3. Copies the program to `dist\KineSim\app`, together with the Rust core `ks_core.pyd`. If Rust is installed, it builds the core first (see [rust/README.md](rust/README.md)); otherwise it uses the built copy in the repository.
+4. Builds the launcher `dist\KineSim\KineSim.exe`.
 
 Then double-click `dist\KineSim\KineSim.exe`. You can copy the whole `dist\KineSim` folder to another Windows PC and run it there.
 If nothing happens, run `KineSim_debug.bat` in the same folder to see the error messages.
@@ -122,6 +124,8 @@ Put an `overrides.json` file in the job folder to tell KineSim design intent it 
 | `KINESIM_WORKERS=6` | Number of worker processes (by default chosen from CPU cores and free memory) |
 | `KINESIM_GPU=0` | Force CPU only |
 | `KINESIM_JOBS=path` | Folder where analyses are stored |
+| `KINESIM_NATIVE=0` | Do not use the Rust core (same results, slower) |
+| `KINESIM_THREADS=n` | Number of threads of the Rust core per process |
 
 ---
 
@@ -161,6 +165,7 @@ Put an `overrides.json` file in the job folder to tell KineSim design intent it 
 | `assess.py` | Overall assessment: choosing drivers, sweeps, result summary |
 | `simulate.py` | Motion sweep and interference core |
 | `parallel.py`, `gpu.py` | Multi-core and GPU (CuPy) acceleration |
+| `native.py`, `rust/ks_core/` | Rust core for the inner loops (collision, plane cuts, distances, line flow, forces), bit for bit the same as the NumPy code |
 | `fingerprint.py` | Part fingerprints: reuse unchanged results across revisions |
 | `cycle.py`, `dynamics.py` | Work cycles, rigid-body dynamics of the workpiece (gravity, friction) |
 | `viewer_export.py`, `viewer/index.html` | 3D preview data and the web viewer |
@@ -190,6 +195,8 @@ Each case works like this:
    - air cylinders (rod, rod drawn without a piston, guided, slide table; AirTAC / CKD model numbers or none): travel window, where the stroke came from, and whether it is seen as driven.
 
 Each run randomizes the size, overall rotation, part origins, clearance, how pins are drawn, and whether part names are meaningful.
+
+The Rust core has its own tests, which compare it with the Python code: see [rust/README.md](rust/README.md).
 
 Current result: **360 / 360 cases pass**. Kinematic error is below 1e-8 (below 1e-4 mm for free-outline cams), and interference-limit error is at most 0.072 mm / °. See [bench/README.md](bench/README.md).
 

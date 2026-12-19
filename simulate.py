@@ -3,11 +3,19 @@ import os
 import time
 import re
 import numpy as np
-from mechanism import StaticSet, joint_rows, joint_residual, mobility, apply_twist, collide_grid, subdivide, block_lstsq
+from mechanism import StaticSet, joint_rows, joint_residual, mobility, apply_twist, collide_grid, subdivide, block_lstsq, \
+    tri_bounds, xform, _native
+
+
+def _f64(*xs):
+    return all(isinstance(x, np.ndarray) and x.dtype == np.float64 and x.ndim == 3 for x in xs)
 
 
 def crossing_depth(TA, TB):
     """how far intersecting triangles poke through each other's plane (smaller side), per pair"""
+    nat = _native()
+    if nat is not None and _f64(TA, TB):
+        return nat.crossing_depth(np.ascontiguousarray(TA), np.ascontiguousarray(TB))
     def ext(T, U):
         n = np.cross(U[:, 1] - U[:, 0], U[:, 2] - U[:, 0])
         n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
@@ -19,6 +27,9 @@ def crossing_depth(TA, TB):
 def penetrating(TA, TB, tol=0.05):
     """True for intersecting triangle pairs where an edge pierces the *interior* of the other triangle
     (edge-on-edge touching is not interference)."""
+    nat = _native()
+    if nat is not None and _f64(TA, TB):
+        return nat.penetrating(np.ascontiguousarray(TA), np.ascontiguousarray(TB), float(tol))
     out = np.zeros(len(TA), bool)
     for X, Y in ((TA, TB), (TB, TA)):
         e1, e2 = Y[:, 1] - Y[:, 0], Y[:, 2] - Y[:, 0]
@@ -493,7 +504,7 @@ class Sweeper:
         def raw(i):
             def make(i):
                 t = L.world_tris(i)
-                return (t, t.min(1), t.max(1), L.tri_face[L.inst[i][2]])
+                return (t, *tri_bounds(t), L.tri_face[L.inst[i][2]])
             return raw_get(i, make)
 
         sub_get = lru("_sub_cache", int(os.environ.get("KINESIM_SUBCACHE", 1_200_000)))
@@ -507,7 +518,7 @@ class Sweeper:
             def make(i):
                 t, _, _, f = raw(i)
                 T_, _, F_ = subdivide(t, 30.0, np.zeros(len(t), int), f)
-                return (T_, F_, T_.min(1), T_.max(1))
+                return (T_, F_, *tri_bounds(T_))
             return sub_get(i, make)
 
         def ntri(i):                                       # triangle count without transforming the part
@@ -537,7 +548,8 @@ class Sweeper:
             if T:
                 T, I, F = subdivide(np.vstack(T), 30.0, np.concatenate(I), np.concatenate(F))
                 if box is not None:
-                    k = np.all((T.min(1) <= box[1]) & (T.max(1) >= box[0]), 1)
+                    tmn_, tmx_ = tri_bounds(T)
+                    k = np.all((tmn_ <= box[1]) & (tmx_ >= box[0]), 1)
                     T, I, F = T[k], I[k], F[k]
                 done_T.append(T); done_I.append(I); done_F.append(F)
             if not done_T:
@@ -697,6 +709,9 @@ class Sweeper:
 
     def interference(self, poses, record=False):
         """List of (moving_inst, other_inst) pairs that intersect at this pose (initial overlaps ignored)."""
+        if _native() is not None:
+            import native
+            native.share_threads()                       # more threads once other workers are idle
         hits = []
         if record:
             self.init_excl = {}
@@ -731,9 +746,9 @@ class Sweeper:
         for g in groups:
             R, t = poses[g]
             T, I, F = self.geo[g]
-            W = T @ R.T + t
+            W = xform(T, R, t)
             cur[g] = (W, I, F)
-            cmn[g], cmx[g] = (W.min(1), W.max(1)) if len(W) else (np.zeros((0, 3)), np.zeros((0, 3)))
+            cmn[g], cmx[g] = tri_bounds(W) if len(W) else (np.zeros((0, 3)), np.zeros((0, 3)))
         # all moving triangles in one list, bounds made once: each body is tested against the bodies after it,
         # which were stacked (and their bounds recomputed) once per body before (72 bodies: 72 times)
         _cat = (lambda xs: np.concatenate(xs) if xs else np.zeros(0))
@@ -826,8 +841,7 @@ class Sweeper:
         e = c.get(g)
         if e is None or e[0] is not self.geo[g]:
             T, I, F = self.geo[g]
-            e = c[g] = (self.geo[g], T, I, F, T.min(1) if len(T) else np.zeros((0, 3)),
-                        T.max(1) if len(T) else np.zeros((0, 3)))
+            e = c[g] = (self.geo[g], T, I, F, *(tri_bounds(T) if len(T) else (np.zeros((0, 3)), np.zeros((0, 3)))))
         return e[1:]
 
     def _global_ie(self, groups, nS):
@@ -902,8 +916,8 @@ class Sweeper:
                 if np.abs(R - I3).max() < 1e-13:
                     W, mn, mx = T + t, tmn + t, tmx + t
                 else:
-                    W = T @ R.T + t
-                    mn, mx = W.min(1), W.max(1)
+                    W = xform(T, R, t)
+                    mn, mx = tri_bounds(W)
                 Ts.append(W); Ls.append(T); Is.append(I); Fs.append(F); mns.append(mn); mxs.append(mx)
                 gl.append(np.arange(goff[g], goff[g] + len(T), dtype=np.int64))
             if not Ts:
@@ -941,7 +955,7 @@ class Sweeper:
                 big, small = (Y, X) if len(Y["W"]) >= len(X["W"]) else (X, Y)
                 Sb = self._frame_set(big)
                 Rb, tb = big["R"], big["t"]
-                As = (small["W"] - tb) @ Rb                       # world -> frame of the big set
+                As = xform(small["W"] - tb, Rb.T)               # world -> frame of the big set
                 bview = _InWorld(Sb.B, Rb, tb)                    # the big set's triangles, seen in the world
 
                 def excl(a, b, small=small, big=big, bview=bview):
@@ -997,12 +1011,13 @@ class Sweeper:
             T = self.geo[g][0]
             if not len(T):
                 continue
-            W = T @ R.T + t
+            W = xform(T, R, t)
             V = self.geo[g][0].reshape(-1, 3)
             c = V.mean(0)
             sph[g] = (c, float(np.linalg.norm(V - c, axis=1).max()))
-            lo = np.floor(W.min(1) / cell).astype(np.int64)
-            hi = np.floor(W.max(1) / cell).astype(np.int64)
+            wmn_, wmx_ = tri_bounds(W)
+            lo = np.floor(wmn_ / cell).astype(np.int64)
+            hi = np.floor(wmx_ / cell).astype(np.int64)
             for dx in range(int((hi - lo)[:, 0].max()) + 1):
                 for dy in range(int((hi - lo)[:, 1].max()) + 1):
                     for dz in range(int((hi - lo)[:, 2].max()) + 1):
@@ -1053,9 +1068,10 @@ class Sweeper:
             if not len(T):
                 mnear[g] = np.zeros(0, np.int64)
                 continue
-            W = T @ R.T + t
-            lo = np.floor(W.min(1) / cell).astype(np.int64)
-            hi = np.floor(W.max(1) / cell).astype(np.int64)
+            W = xform(T, R, t)
+            wmn_, wmx_ = tri_bounds(W)
+            lo = np.floor(wmn_ / cell).astype(np.int64)
+            hi = np.floor(wmx_ / cell).astype(np.int64)
             km = np.zeros(len(T), bool)
             for dx in range(int((hi - lo)[:, 0].max()) + 1):
                 for dy in range(int((hi - lo)[:, 1].max()) + 1):

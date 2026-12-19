@@ -60,6 +60,14 @@ def seg_tri(P0, P1, T, eps=1e-9):
 
 def tri_tri(A, B):
     """Vectorised non-coplanar triangle-triangle intersection (edge piercing test)."""
+    try:
+        import native
+        nat = native.core
+    except Exception:
+        nat = None
+    if nat is not None and isinstance(A, np.ndarray) and isinstance(B, np.ndarray) and A.dtype == np.float64 \
+            and B.dtype == np.float64 and A.ndim == 3:
+        return nat.tri_tri(np.ascontiguousarray(A), np.ascontiguousarray(B))
     hit = np.zeros(len(A), bool)
     for X, Y in ((A, B), (B, A)):
         for a, b in ((0, 1), (1, 2), (2, 0)):

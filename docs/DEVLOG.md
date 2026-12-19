@@ -6,6 +6,27 @@ Newest first. Version numbers are the GitHub releases (from v1.0.0); the interna
 
 ---
 
+## v1.6.0 (internal v41.0) — 2026-12-19: Rust core, faster analysis
+
+The inner loops of mechanism recognition, the motion sweeps and the previews now run in Rust. The results are the same as v1.5.0, to the last bit; an analysis takes a third to a half of the time.
+
+- **Rust core (new, `native.py`, `rust/ks_core/`):**
+  - sweeps: the collision grid, the exact triangle tests, splitting triangles, moving triangles to a pose and taking their bounds;
+  - recognition: cutting parts with a plane (cam outlines) and point-to-triangle distances;
+  - previews: positions along the conveyor route (line flow) and the contact forces of the work-cycle simulation;
+  - the rules that recognise mechanisms stay in Python.
+- **Same answers:** every Rust function uses the same formulas in the same order of operations as the NumPy code, threads never change a result, and a self-test at start-up compares it with NumPy. If anything differs, or the CPU has no FMA instructions, the original Python code runs. `KINESIM_NATIVE=0` turns the core off.
+- **Checked against v1.5.0:**
+  - five models (public filling lines B and E3, P1, trident, a customer line): all 19 result files of each are the same. The one exception: in E3 the faster code gets further within the 300 s sweep time limit; without the limit both versions give the same 114 records;
+  - every call of real runs, computed both ways: 103,443 contact-force calls, 3,524 plane cuts, 13,478 distance queries; none differs;
+  - benchmark: 360/360 pass, the same results as the pure Python code.
+- **Speed (whole analysis, CPU only):** customer line 710 s → 242 s; E3 1356 s → 697 s (recognition 267 s → 32 s); P1 68 s → 30 s; trident 290 s → 161 s; B 13 s → 8 s; benchmark 423 s → 207 s.
+- **Build:** `build_windows.bat` builds the core when Rust is installed, otherwise it packages the built `ks_core.pyd` from the repository.
+- **Limits:** the GPU path is unchanged and was not tested again. The core is built for 64-bit Windows only; on other systems the Python code runs.
+- Cached analyses stay valid (analysis version unchanged).
+
+---
+
 ## v1.5.0 (internal v40.0) — 2026-12-10: presentation page, fix suggestions
 
 KineSim can now make a presentation page of the line running: one HTML file to send to anyone, which also plays on an old computer and over a slow connection. The workpiece simulation goes on past a problem, suggests a fix for it, and can run the line again with the fix in place.

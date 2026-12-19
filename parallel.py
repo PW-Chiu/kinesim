@@ -295,6 +295,11 @@ def _sweep_task_run(task):
     except Exception:
         pass
     try:
+        import native
+        native.share_threads(os.path.dirname(beat), force=True)
+    except Exception:
+        pass
+    try:
         rec, line = assess.sweep_driver(_W["L"], _W["A"], _W["res"], _W["mechs"][mi], mi, _W["plan"][mi][1], di, _W["cache"])
     except MemoryError:
         raise                  # pool_map runs it again with fewer workers (more memory each)

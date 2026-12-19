@@ -45,6 +45,14 @@ echo [4/5] 複製程式 ...
 if not exist "%OUT%\app" mkdir "%OUT%\app"
 robocopy . "%OUT%\app" *.py *.md /XD dist build .venv jobs __pycache__ bench /NFL /NDL /NJH /NJS /NP >nul
 robocopy viewer "%OUT%\app\viewer" /E /NFL /NDL /NJH /NJS /NP >nul
+REM the Rust core (rust\ks_core): rebuilt when Rust is installed, else the built copy in this folder is used;
+REM without it the program runs the same Python code, only slower
+where cargo >nul 2>nul
+if not errorlevel 1 (
+  echo   編譯 Rust 核心 ...
+  call rust\ks_core\build.bat
+)
+if exist ks_core.pyd (copy /Y ks_core.pyd "%OUT%\app\" >nul) else (echo   沒有 ks_core.pyd：使用 Python 版（結果相同，較慢）)
 copy /Y "KineSim_debug.bat" "%OUT%\" >nul
 
 echo [5/5] 產生啟動器 KineSim.exe ...

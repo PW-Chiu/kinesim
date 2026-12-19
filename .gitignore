@@ -1,6 +1,7 @@
 # build output / packaged app
 dist/
 build/
+rust/ks_core/target/
 .venv/
 __pycache__/
 *.pyc

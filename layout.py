@@ -29,7 +29,8 @@ class Layout:
     def world_tris(self, i):
         p, n, r, M = self.inst[i]
         V, F = self.mesh[r][0], self.mesh[r][1]
-        return (V @ M[:3, :3].T + M[:3, 3])[F]
+        from mechanism import xform
+        return xform(V, M[:3, :3], M[:3, 3])[F]
 
     def candidate_pairs(self, margin=0.5):
         lo, hi = self.lo - margin, self.hi + margin

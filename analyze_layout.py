@@ -206,6 +206,54 @@ def lead_of(text, default=8.0):
     return default
 
 
+def _pt_tri_np(P, T, cap=np.inf):
+    """smallest distance from points P (n,3) to triangles T (m,3,3); exact when below cap, otherwise
+    some value >= cap (the callers only ask whether something is closer than their limit).  Only the
+    point-triangle pairs whose box distance is under cap are measured: all 150 x 1500 of them for every
+    candidate part took most of this step on a printer (3 of its 4 minutes)."""
+    lo_t, hi_t = T.min(1), T.max(1)
+    gap = np.maximum(np.maximum(lo_t[None] - P[:, None], P[:, None] - hi_t[None]), 0.0)
+    pi, ti = np.nonzero((gap * gap).sum(2) < cap * cap)
+    if not len(pi):
+        return np.inf
+    q = P[pi]
+    A_, B_, C_ = T[ti, 0], T[ti, 1], T[ti, 2]
+    best = np.inf
+    n_ = np.cross(B_ - A_, C_ - A_)
+    nn = np.linalg.norm(n_, axis=1)
+    ok = nn > 1e-12
+    if ok.any():
+        qo, Ao, Bo, Co = q[ok], A_[ok], B_[ok], C_[ok]
+        nu = n_[ok] / nn[ok, None]
+        dpl = ((qo - Ao) * nu).sum(1)                        # signed plane distance
+        pr = qo - dpl[:, None] * nu
+
+        def side(a, b):
+            return (np.cross(b - a, pr - a) * nu).sum(1)
+        s1, s2, s3 = side(Ao, Bo), side(Bo, Co), side(Co, Ao)
+        ins = ((s1 >= 0) & (s2 >= 0) & (s3 >= 0)) | ((s1 <= 0) & (s2 <= 0) & (s3 <= 0))
+        if ins.any():
+            best = min(best, float(np.abs(dpl)[ins].min()))
+    for a, b in ((A_, B_), (B_, C_), (C_, A_)):              # edges
+        e = b - a
+        t = np.clip(((q - a) * e).sum(1) / np.maximum((e * e).sum(1), 1e-12), 0, 1)
+        best = min(best, float(np.linalg.norm(q - (a + t[:, None] * e), axis=1).min()))
+    return best
+
+
+def pt_tri(P, T, cap=np.inf):
+    """_pt_tri_np, from Rust when available (rust/ks_core/src/cams.rs: the same number)"""
+    try:
+        import native
+        nat = native.core
+    except Exception:
+        nat = None
+    if nat is not None and hasattr(nat, "pt_tri") and P.dtype == np.float64 and T.dtype == np.float64 \
+            and P.ndim == 2 and T.ndim == 3:
+        return nat.pt_tri(P, T, float(cap))
+    return _pt_tri_np(P, T, cap)
+
+
 def analyze(L, res, log=print, overrides=None):
     N = len(L.inst)
     names = L.names
@@ -446,39 +494,7 @@ def analyze(L, res, log=print, overrides=None):
     vol = np.prod(np.maximum(L.hi[:N] - L.lo[:N], 1e-3), axis=1)
     flex_name = lambda i: bool(FLEX.search(names[i]))
 
-    def _pt_tri(P, T, cap=np.inf):
-        """smallest distance from points P (n,3) to triangles T (m,3,3); exact when below cap, otherwise
-        some value >= cap (the callers only ask whether something is closer than their limit).  Only the
-        point-triangle pairs whose box distance is under cap are measured: all 150 x 1500 of them for every
-        candidate part took most of this step on a printer (3 of its 4 minutes)."""
-        lo_t, hi_t = T.min(1), T.max(1)
-        gap = np.maximum(np.maximum(lo_t[None] - P[:, None], P[:, None] - hi_t[None]), 0.0)
-        pi, ti = np.nonzero((gap * gap).sum(2) < cap * cap)
-        if not len(pi):
-            return np.inf
-        q = P[pi]
-        A_, B_, C_ = T[ti, 0], T[ti, 1], T[ti, 2]
-        best = np.inf
-        n_ = np.cross(B_ - A_, C_ - A_)
-        nn = np.linalg.norm(n_, axis=1)
-        ok = nn > 1e-12
-        if ok.any():
-            qo, Ao, Bo, Co = q[ok], A_[ok], B_[ok], C_[ok]
-            nu = n_[ok] / nn[ok, None]
-            dpl = ((qo - Ao) * nu).sum(1)                        # signed plane distance
-            pr = qo - dpl[:, None] * nu
-
-            def side(a, b):
-                return (np.cross(b - a, pr - a) * nu).sum(1)
-            s1, s2, s3 = side(Ao, Bo), side(Bo, Co), side(Co, Ao)
-            ins = ((s1 >= 0) & (s2 >= 0) & (s3 >= 0)) | ((s1 <= 0) & (s2 <= 0) & (s3 <= 0))
-            if ins.any():
-                best = min(best, float(np.abs(dpl)[ins].min()))
-        for a, b in ((A_, B_), (B_, C_), (C_, A_)):              # edges
-            e = b - a
-            t = np.clip(((q - a) * e).sum(1) / np.maximum((e * e).sum(1), 1e-12), 0, 1)
-            best = min(best, float(np.linalg.norm(q - (a + t[:, None] * e), axis=1).min()))
-        return best
+    _pt_tri = lambda P, T, cap=np.inf: pt_tri(P, T, cap)
     tn = 0
     for x in range(N):
         if not TNUT.search(names[x]) or any(y < N and y not in fast_nodes for y in touch.get(x, ())):

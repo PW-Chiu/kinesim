@@ -72,6 +72,18 @@ class Route:
 
     def project(self, X):
         """(s along the route, signed side offset, height above the conveyor) of world points"""
+        try:
+            import native
+            nat = native.core
+        except Exception:
+            nat = None
+        X_ = np.asarray(X, float)
+        if nat is not None and getattr(nat, "_fma", False) and hasattr(nat, "route_project") and X_.ndim == 2 \
+                and len(self.len):
+            # the same numbers from Rust (rust/ks_core/src/route.rs)
+            f = lambda a: np.ascontiguousarray(a, np.float64)
+            return nat.route_project(f(X_), f(self.o), f(self.e1), f(self.e2), f(self.up), float(self.h0),
+                                     f(self.q), f(self.t), f(self.len), f(self.s0))
         Q, h = self.to2(X)
         n = len(Q)
         s = np.zeros(n); d = np.full(n, np.inf)
@@ -348,7 +360,8 @@ class Scene:
             Rm, t = P.get(g, (np.eye(3), np.zeros(3)))
             key = (g, tuple(np.round(Rm, 4).ravel()), tuple(np.round(t, 2)))
             if key not in self.cache:
-                s, d, h = self.R.project(X @ Rm.T + t)
+                from mechanism import xform
+                s, d, h = self.R.project(xform(X, Rm, t))
                 near = (np.abs(d) < self.rmax) & (h > 0) & (h < self.H)      # only what can reach a workpiece
                 s, d, h = s[near], d[near], h[near]
                 o = np.argsort(s)

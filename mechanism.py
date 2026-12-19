@@ -330,11 +330,39 @@ def _template(n):
     return _TPL[n]
 
 
+def tri_bounds(T):
+    """(T.min(1), T.max(1)) of an (n, 3, 3) triangle soup (Rust when available: same numbers, one pass)"""
+    nat = _native()
+    if nat is not None and isinstance(T, np.ndarray) and T.dtype == np.float64 and T.ndim == 3:
+        return nat.bounds(np.ascontiguousarray(T))
+    return T.min(1), T.max(1)
+
+
+def xform(X, R, t=None):
+    """X @ R.T (+ t): points or triangles moved rigidly.  The Rust version adds the products in the order
+    NumPy's matmul (OpenBLAS) does, so the coordinates are the same to the last bit; it needs a CPU with
+    hardware FMA (native.py checks)"""
+    nat = _native()
+    if nat is not None and getattr(nat, "_fma", False) and isinstance(X, np.ndarray) and X.dtype == np.float64 \
+            and X.shape[-1:] == (3,) and X.ndim >= 2 and X.shape[-2] >= 2:
+        # (a single row is a vector-matrix product in NumPy, added in another order: left to NumPy)
+        return nat.transform(np.ascontiguousarray(X), np.ascontiguousarray(R, np.float64),
+                             None if t is None else np.ascontiguousarray(t, np.float64))
+    return X @ R.T + t if t is not None else X @ R.T
+
+
 def subdivide(T, emax=CELL, *labels):
     """Split triangles so that every edge <= emax (one uniform n*n split per triangle). Labels are carried along."""
     labels = list(labels)
     if len(T) == 0:
         return (T, *labels)
+    nat = _native()
+    if nat is not None and isinstance(T, np.ndarray) and T.dtype == np.float64 and T.ndim == 3:
+        r = nat.subdivide(np.ascontiguousarray(T), float(emax))
+        if r is None:
+            return (T, *labels)
+        T2, src = r
+        return (T2, *[l[src] for l in labels])
     e = np.linalg.norm(T[:, [1, 2, 0]] - T, axis=2).max(1)
     n = np.maximum(1, np.ceil(e / emax - 1e-9)).astype(np.int64)
     if (n == 1).all():
@@ -377,6 +405,9 @@ def narrow(A, B, a, b):
 
 def grid_of(T, sel, cell):
     """sorted cell table of triangles T[sel] (reusable for a static set)"""
+    nat = _native()
+    if nat is not None and isinstance(T, np.ndarray) and T.dtype == np.float64:
+        return nat.grid_table(np.ascontiguousarray(T), np.ascontiguousarray(sel, np.int64), float(cell))
     i, k = _cells(T[sel], cell)
     i = sel[i]
     o = np.argsort(k, kind="stable")
@@ -444,6 +475,15 @@ def _cell_pairs(A, B, sa, sb, cell, lim=4000, depth=0, bgrid=None, box=None):
         yield from _cell_pairs(A, B, ia[a0:a0 + na], ib[b0:b0 + nb], cell / 4.0, lim, depth + 1, box=box)
 
 
+def _native():
+    """the Rust core (native.py) or None; imported on first use (native imports this module)"""
+    try:
+        import native
+    except Exception:
+        return None
+    return native.core
+
+
 grid_hook = None          # set by gpu.install(): (A, StaticSet) -> crossing pairs
 GRID_MIN = 2000
 
@@ -452,7 +492,7 @@ class StaticSet:
     """A triangle set that does not move during a sweep: bounds and grid are computed once."""
     def __init__(self, B, cell=CELL):
         self.B = B
-        self.Bmin, self.Bmax = B.min(1), B.max(1)
+        self.Bmin, self.Bmax = tri_bounds(B)
         self.lo, self.hi = (self.Bmin.min(0), self.Bmax.max(0)) if len(B) else (np.zeros(3), np.zeros(3))
         self.grid = grid_of(B, np.arange(len(B)), cell) if len(B) else None
         self.cell = cell
@@ -466,13 +506,13 @@ def collide_grid(A, B, cell=CELL, excl=None, first=True, batch=1_500_000, accept
         B = stat.B
     if len(A) == 0 or len(B) == 0:
         return np.zeros(0, int), np.zeros(0, int)
-    Amin, Amax = abox if abox is not None else (A.min(1), A.max(1))
+    Amin, Amax = abox if abox is not None else tri_bounds(A)
     if stat is not None:
         Bmin, Bmax = stat.Bmin, stat.Bmax
         lo = np.maximum(Amin.min(0), stat.lo) - 1e-6
         hi = np.minimum(Amax.max(0), stat.hi) + 1e-6
     else:
-        Bmin, Bmax = bbox if bbox is not None else (B.min(1), B.max(1))
+        Bmin, Bmax = bbox if bbox is not None else tri_bounds(B)
         lo = np.maximum(Amin.min(0), Bmin.min(0)) - 1e-6
         hi = np.minimum(Amax.max(0), Bmax.max(0)) + 1e-6
     if np.any(lo > hi):
@@ -512,7 +552,20 @@ def collide_grid(A, B, cell=CELL, excl=None, first=True, batch=1_500_000, accept
             if len(a):
                 out_a.append(a.astype(int))
                 out_b.append(b.astype(int))
-    for a, b in _cell_pairs(A, B, sa, sb, cell, bgrid=bgrid, box=(Amin, Amax, Bmin, Bmax)):
+    nat = _native()
+    if nat is not None:
+        # the same candidate chunks in the same order, the exact test done in Rust (native.py)
+        f64 = lambda x: np.ascontiguousarray(x, np.float64)
+        ex_ = None if excl is None else (lambda a, b: np.ascontiguousarray(excl(a, b), bool))
+        ac_ = None if accept is None else (lambda a, b: np.ascontiguousarray(accept(a, b), bool))
+        a, b = nat.cell_loop(f64(A), f64(B), np.ascontiguousarray(sa, np.int64),
+                             None if sb is None else np.ascontiguousarray(sb, np.int64),
+                             None if bgrid is None else tuple(np.ascontiguousarray(x, np.int64) for x in bgrid),
+                             float(cell), f64(Amin), f64(Amax), f64(Bmin), f64(Bmax), ex_, ac_, bool(first))
+        if len(a):
+            out_a.append(a)
+            out_b.append(b)
+    for a, b in (_cell_pairs(A, B, sa, sb, cell, bgrid=bgrid, box=(Amin, Amax, Bmin, Bmax)) if nat is None else ()):
         ov = np.all((Amin[a] <= Bmax[b]) & (Amax[a] >= Bmin[b]), 1)
         a, b = a[ov], b[ov]
         if len(a):          # the same pair can be met in several cells

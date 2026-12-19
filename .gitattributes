@@ -2,3 +2,5 @@
 *.bat text eol=crlf
 *.png binary
 *.stl binary
+*.sh text eol=lf
+*.pyd binary

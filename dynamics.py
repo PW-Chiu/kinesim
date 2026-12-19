@@ -175,6 +175,60 @@ def forces_numpy(Pall, AXall, ignore, idx, par):
     return Fc.sum(0), np.cross(arm, Fc).sum(0), float(f.sum())
 
 
+_DYN_OK = {}
+
+
+def _dyn_ok(nat):
+    """the Rust contact forces agree with forces_numpy on this machine (checked once, on random contacts)"""
+    if id(nat) not in _DYN_OK:
+        ok = False
+        try:
+            if hasattr(nat, "forces") and getattr(nat, "_fma", False):
+                rng = np.random.default_rng(3)
+                prm = dict(k=2e5, c=300.0, kt=50.0, mu=0.5, mu_roll=0.02)
+                ok = True
+                for i in range(60):
+                    N = (1, 2, 40, 900)[i % 4]
+                    P = rng.random((N, 3)) * 0.4 - 0.2
+                    AX = np.zeros((N, 3))
+                    AX[rng.random(N) < 0.3] = _rot(rng.standard_normal(3), 1.0)[0]
+                    ig = None if i % 3 == 0 else np.maximum(rng.random(N) * 0.004 - 0.002, 0.0)
+                    idx = rng.choice(N, int(rng.integers(0, N + 1)), replace=False).astype(np.int64)
+                    R1, R2, R3 = (_rot(rng.standard_normal(3), rng.random() * 6) for _ in range(3))
+                    tg = rng.random(3) * 0.01
+                    par = pack_par(R1, tg, R2, tg + rng.random(3) * 1e-4, rng.random(3) * 0.02, R3,
+                                   rng.standard_normal(3) * 0.1, rng.standard_normal(3), 0.06 + rng.random() * 0.1,
+                                   0.1 + rng.random() * 0.2, prm, 0.002, i % 7 == 0)
+                    i1 = None if ig is None else ig.copy()
+                    i2 = None if ig is None else ig.copy()
+                    a = forces_numpy(P, AX, i1, idx, par)
+                    b = nat.forces(P, AX, i2, idx, par)
+                    if not (all(np.array_equal(np.asarray(x), np.asarray(y)) for x, y in zip(a, b))
+                            and (ig is None or np.array_equal(i1, i2))):
+                        ok = False
+                        break
+        except Exception:
+            ok = False
+        _DYN_OK[id(nat)] = ok
+    return _DYN_OK[id(nat)]
+
+
+def forces_cpu(Pall, AXall, ignore, idx, par):
+    """forces_numpy, from Rust when available (rust/ks_core/src/dynf.rs: the same numbers, to the last bit)"""
+    try:
+        import native
+        nat = native.core
+    except Exception:
+        nat = None
+    if nat is not None and _dyn_ok(nat) and Pall.dtype == np.float64 and AXall.dtype == np.float64 \
+            and (ignore is None or (ignore.dtype == np.float64 and ignore.flags.writeable)) and len(Pall) == len(AXall) \
+            and (ignore is None or len(ignore) == len(Pall)):
+        Fc, tau, fs = nat.forces(Pall, AXall, ignore, np.ascontiguousarray(idx, np.int64),
+                                 np.ascontiguousarray(par, np.float64))
+        return np.array(Fc), np.array(tau), fs
+    return forces_numpy(Pall, AXall, ignore, idx, par)
+
+
 DYN_BACKEND = "auto"        # "auto": GPU when available; None: CPU; or an object like gpu.DynGpu (tests)
 
 
@@ -462,7 +516,7 @@ def run(L, A, res, m, pair, drum, log=print, prm=None, path=None, path_poses=Non
             if gd is not None:
                 Fc_, tau_, fs_ = gd.forces(g, par)
             else:
-                Fc_, tau_, fs_ = forces_numpy(col.P, col.ax, col.ignore, idx, par)
+                Fc_, tau_, fs_ = forces_cpu(col.P, col.ax, col.ignore, idx, par)
             if fs_ == 0.0 and not np.any(Fc_):
                 continue
             F = F + Fc_
@@ -597,7 +651,12 @@ def _one(ctx, k, prm, log):
 
 
 def _job(args):
-    wd, k, prm = args
+    wd, k, prm = args[:3]
+    try:
+        import native
+        native.share_among(args[3] if len(args) > 3 else 1)
+    except Exception:
+        pass
     lines = []
     out = _one(_load(wd), k, prm, lambda *a: lines.append(" ".join(str(x) for x in a)))
     return k, out, lines
@@ -665,7 +724,7 @@ def build(wd, log=print, prm=None):
         parallel._env()
         log(f"dynamic work cycles: {len(todo)} stations on {nw} cores")
         del ctx
-        for k, o, lines in parallel.pool_map(nw, _job, [(wd, k, prm) for k in todo],
+        for k, o, lines in parallel.pool_map(nw, _job, [(wd, k, prm, nw) for k in todo],
                                              on_fail=lambda a, e: (a[1], None, [f"station {a[1]}: skipped ({e!r})"]), log=log):
             got[k] = o
             for ln in lines:

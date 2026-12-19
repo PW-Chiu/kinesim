@@ -114,6 +114,26 @@ def section(L, x, o, d):
     T = L.world_tris(x)
     tf = L.tri_face[L.inst[x][2]]
     s = (T - o) @ d
+    try:
+        import native
+        nat = native.core
+    except Exception:
+        nat = None
+    if nat is not None and hasattr(nat, "section_cut") and T.dtype == np.float64 and T.ndim == 3 \
+            and s.dtype == np.float64:
+        return _section_rs(nat, T, tf, s)
+    return _section_loop(T, tf, s)
+
+
+def _section_rs(nat, T, tf, s):
+    """_section_loop in Rust (rust/ks_core/src/cams.rs)"""
+    S, keep = nat.section_cut(np.ascontiguousarray(T), np.ascontiguousarray(s))
+    if isinstance(tf, np.ndarray) and tf.ndim == 1 and tf.dtype.kind in "iu":
+        return S, tf[keep].astype(int)
+    return S, np.asarray([tf[k] for k in keep], int).reshape(-1)
+
+
+def _section_loop(T, tf, s):
     segs, fid = [], []
     for k_, (tri, sv) in enumerate(zip(T, s)):
         pts = []
